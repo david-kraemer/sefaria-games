@@ -23,12 +23,12 @@ from .deck import BilingualText, deck_build, deck_draw, deck_neighbor, deck_text
 from .parse import BookAnswer, book_chapter_matches, book_parse, book_section, parasha_parse
 
 __all__ = [
-    "CHAPTER_BONUS",
-    "HINT_COST",
-    "HintCard",
-    "REVIEW_RATE",
-    "Resolution",
+    "WHERE_FROM_CHAPTER_BONUS",
+    "WHERE_FROM_HINT_COST",
     "WHERE_FROM_MANIFEST",
+    "WHERE_FROM_REVIEW_RATE",
+    "WhereFromHintCard",
+    "WhereFromResolution",
     "WhereFromState",
     "where_from_act",
     "where_from_game",
@@ -37,9 +37,9 @@ __all__ = [
     "where_from_stats",
 ]
 
-HINT_COST = 0.2
-CHAPTER_BONUS = 0.5
-REVIEW_RATE = 0.3
+WHERE_FROM_HINT_COST = 0.2
+WHERE_FROM_CHAPTER_BONUS = 0.5
+WHERE_FROM_REVIEW_RATE = 0.3
 
 WHERE_FROM_MANIFEST = GameManifest(
     id="where_from",
@@ -54,7 +54,7 @@ WHERE_FROM_MANIFEST = GameManifest(
 
 
 @dataclasses.dataclass(frozen=True)
-class HintCard:
+class WhereFromHintCard:
     """One revealed progressive hint."""
 
     label: str
@@ -64,7 +64,7 @@ class HintCard:
 
 
 @dataclasses.dataclass(frozen=True)
-class Resolution:
+class WhereFromResolution:
     """Immutable outcome details attached once the round is resolved."""
 
     correct: bool
@@ -83,10 +83,10 @@ class WhereFromState:
     unit_name: str
     verse: Verse
     verse_texts: BilingualText
-    hints: tuple[HintCard, ...] = ()
+    hints: tuple[WhereFromHintCard, ...] = ()
     pending_hints: tuple[str, ...] = ("where", "neighbor", "rashi")
     turns: int = 0
-    resolution: Resolution | None = None
+    resolution: WhereFromResolution | None = None
     attributions: tuple[Attribution, ...] = ()
 
 
@@ -124,7 +124,7 @@ async def where_from_start(
     else:
         rng = random.Random()
         review = await _recent_miss_units(ctx.storage, player_id=players[0], mode=mode)
-        review_rate = REVIEW_RATE
+        review_rate = WHERE_FROM_REVIEW_RATE
 
     unit_name, verse = deck_draw(deck, rng=rng, review=review, review_rate=review_rate)
     attributions = tuple(
@@ -243,15 +243,15 @@ async def _apply_hint(
 ) -> tuple[WhereFromState, ActionResult]:
     pending = list(state.pending_hints)
     hints = list(state.hints)
-    revealed: HintCard | None = None
+    revealed: WhereFromHintCard | None = None
 
     while pending:
         kind = pending.pop(0)
         if kind == "where":
             if state.mode == "book":
-                revealed = HintCard(label="Section", note=book_section(state.verse.book))
+                revealed = WhereFromHintCard(label="Section", note=book_section(state.verse.book))
             else:
-                revealed = HintCard(label="Chumash", note=state.verse.book)
+                revealed = WhereFromHintCard(label="Chumash", note=state.verse.book)
             break
         if kind == "neighbor":
             library = await engine.ctx_library(ctx)
@@ -260,14 +260,14 @@ async def _apply_hint(
             if neighbor is None:
                 continue
             label, other = neighbor
-            revealed = HintCard(label=label, verse=deck_texts(deck, other))
+            revealed = WhereFromHintCard(label=label, verse=deck_texts(deck, other))
             break
         if kind == "rashi":
             rashi = await sefaria.sefaria_rashi_fetch(ctx.sefaria, state.verse)
             if rashi is None:
                 continue
             rashi_text, attr = rashi
-            revealed = HintCard(
+            revealed = WhereFromHintCard(
                 label="Rashi on this verse",
                 verse=BilingualText(he=rashi_text, en=None),
                 attribution=attr,
@@ -326,12 +326,12 @@ def _resolve(
     )
     score = 0.0
     if correct:
-        score = max(0.0, 1.0 - HINT_COST * len(state.hints))
+        score = max(0.0, 1.0 - WHERE_FROM_HINT_COST * len(state.hints))
         if chapter_bonus:
-            score += CHAPTER_BONUS
+            score += WHERE_FROM_CHAPTER_BONUS
     rounded_score = round(score, 1)
 
-    resolution = Resolution(
+    resolution = WhereFromResolution(
         correct=correct,
         chapter_bonus=chapter_bonus,
         score=rounded_score,
@@ -404,7 +404,7 @@ def _bilingual_to_dict(text: BilingualText) -> dict[str, str | None]:
     return {"he": text.he, "en": text.en}
 
 
-def _hint_to_dict(hint: HintCard) -> dict[str, Any]:
+def _hint_to_dict(hint: WhereFromHintCard) -> dict[str, Any]:
     data: dict[str, Any] = {"label": hint.label}
     if hint.note is not None:
         data["note"] = hint.note

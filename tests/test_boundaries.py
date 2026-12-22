@@ -114,3 +114,51 @@ def test_modules_define_all_and_avoid_future_annotations() -> None:
             ):
                 has_all = True
         assert has_all, f"{path.relative_to(ROOT)} is missing `__all__`"
+
+
+def test_game_plugins_export_game_prefixed_non_colliding_symbols() -> None:
+    games_root = PACKAGES / "games" / "src" / "games"
+    seen: dict[str, str] = {}
+
+    for game_dir in sorted(
+        p for p in games_root.iterdir() if p.is_dir() and not p.name.startswith("_")
+    ):
+        init_path = game_dir / "__init__.py"
+        init_tree = ast.parse(init_path.read_text(encoding="utf-8"), filename=str(init_path))
+        prefix = game_dir.name.replace("_", "").lower()
+
+        for stmt in init_tree.body:
+            if not isinstance(stmt, ast.ImportFrom) or stmt.module is None:
+                continue
+            mod_path = game_dir / f"{stmt.module}.py"
+            mod_tree = ast.parse(mod_path.read_text(encoding="utf-8"), filename=str(mod_path))
+            for symbol in _extract_all(mod_tree):
+                assert symbol.replace("_", "").lower().startswith(prefix), (
+                    f"{mod_path.relative_to(ROOT)} exports {symbol!r} through "
+                    f"{init_path.relative_to(ROOT)} without {game_dir.name!r} prefix"
+                )
+                assert symbol not in seen, (
+                    f"Symbol {symbol!r} exported by both {seen[symbol]!r} and {game_dir.name!r}"
+                )
+                seen[symbol] = game_dir.name
+
+
+def _extract_all(tree: ast.Module) -> list[str]:
+    for stmt in tree.body:
+        value: ast.expr | None = None
+        if (
+            isinstance(stmt, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == "__all__" for t in stmt.targets)
+        ) or (
+            isinstance(stmt, ast.AnnAssign)
+            and isinstance(stmt.target, ast.Name)
+            and stmt.target.id == "__all__"
+        ):
+            value = stmt.value
+        if isinstance(value, (ast.List, ast.Tuple)):
+            return [
+                elt.value
+                for elt in value.elts
+                if isinstance(elt, ast.Constant) and isinstance(elt.value, str)
+            ]
+    return []

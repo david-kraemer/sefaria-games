@@ -6,11 +6,14 @@ from pathlib import Path
 
 import engine
 import games
+import games.where_from.deck as wf_deck
+import games.where_from.parse as wf_parse
+import games.where_from.parshiot as wf_parshiot
 import httpx
 import pytest
 import sefaria
 from engine import GameContext, GameError, GameOutcome
-from games import BookAnswer
+from games.where_from.parse import BookAnswer
 
 RAW = {
     "I Samuel": [["אָלֶף בֵּית גִּימֶל דָּלֶת", "הֵא זַיִן חֵית"]],
@@ -36,13 +39,13 @@ RAW = {
     ],
 )
 def test_book_parse(text: str, expected: BookAnswer | None) -> None:
-    assert games.book_parse(text) == expected
+    assert wf_parse.book_parse(text) == expected
 
 
 def test_every_canonical_book_parses_to_its_family() -> None:
     for book in sefaria.CHAPTERS:
-        family = games.book_family(book)
-        parsed = games.book_parse(family)
+        family = wf_parse.book_family(book)
+        parsed = wf_parse.book_parse(family)
         assert parsed is not None
         assert parsed.book == family
 
@@ -59,7 +62,7 @@ def test_every_canonical_book_parses_to_its_family() -> None:
     ],
 )
 def test_parasha_parse(text: str, expected: str | None) -> None:
-    assert games.parasha_parse(text) == expected
+    assert wf_parse.parasha_parse(text) == expected
 
 
 def test_parshiot_partition_the_torah() -> None:
@@ -68,34 +71,34 @@ def test_parshiot_partition_the_torah() -> None:
         for book in sefaria.TANAKH_SECTIONS["Torah"]
     }
     library = sefaria.library_index(raw)
-    units = games.parasha_units(library)
-    assert len(units) == len(games.PARSHIOT) == 54
+    units = wf_deck.parasha_units(library)
+    assert len(units) == len(wf_parshiot.PARSHIOT) == 54
     assert sum(len(v) for v in units.values()) == sum(len(v) for v in library.verses.values())
 
 
 def test_uniqueness_ignores_plene_spelling_and_split_part() -> None:
     library = sefaria.library_index(RAW | {"Job": [["אלף בת גמל דלת"]]})
-    deck = games.deck_build(library, "book")
+    deck = wf_deck.deck_build(library, "book")
     first = library.verses["I Samuel"][0]
     second = library.verses["II Samuel"][1]
-    assert not games.deck_is_unique(deck, "Samuel", first)
-    assert games.deck_is_unique(deck, "Samuel", second)
+    assert not wf_deck.deck_is_unique(deck, "Samuel", first)
+    assert wf_deck.deck_is_unique(deck, "Samuel", second)
 
 
 def test_identical_english_gloss_is_rejected() -> None:
     library = sefaria.library_index(RAW, {"I Samuel": [["Same."]], "Psalms": [["Same!"]]})
-    deck = games.deck_build(library, "book")
+    deck = wf_deck.deck_build(library, "book")
     verse = library.verses["I Samuel"][0]
-    assert not games.deck_is_unique(deck, "Samuel", verse)
-    assert games.deck_texts(deck, verse).en == "Same."
+    assert not wf_deck.deck_is_unique(deck, "Samuel", verse)
+    assert wf_deck.deck_texts(deck, verse).en == "Same."
 
 
 def test_review_miss_weighting_prefers_missed_units() -> None:
     library = sefaria.library_index(RAW)
-    deck = games.deck_build(library, "book")
+    deck = wf_deck.deck_build(library, "book")
     rng = random.Random(42)
     for _ in range(20):
-        unit_name, _ = games.deck_draw(deck, rng=rng, review=("Psalms",), review_rate=1.0)
+        unit_name, _ = wf_deck.deck_draw(deck, rng=rng, review=("Psalms",), review_rate=1.0)
         assert unit_name == "Psalms"
 
 
