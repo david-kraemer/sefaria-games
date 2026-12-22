@@ -5,6 +5,7 @@ description = "Transport-agnostic game contract, registry, session store, and SQ
 requires-python = ">=3.14"
 dependencies = [
     "sefaria-games-sefaria",
+    "sqlalchemy>=2.0",
 ]
 
 [build-system]
