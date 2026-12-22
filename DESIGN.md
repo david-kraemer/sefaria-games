@@ -25,7 +25,7 @@ sefaria-games/
 │   ├── games/                  # Self-contained game plugins (where_from, ...)
 │   │   └── pyproject.toml      # deps: sefaria-games-engine, sefaria-games-sefaria
 │   └── server/                 # FastAPI app, auth, CLI entrypoint, barebones web harness
-│       └── pyproject.toml      # deps: fastapi, uvicorn, argon2-cffi, engine, sefaria, games
+│       └── pyproject.toml      # deps: fastapi, uvicorn, argon2-cffi, itsdangerous, engine, sefaria, games
 └── tests/
 ```
 
@@ -59,7 +59,8 @@ Every game lives in its own subpackage under `packages/games/` and exposes a fro
 - `async def start(ctx, *, players: tuple[UUID, ...], mode: str, seed: str | None = None) -> State` — Returns an immutable initial state for `1..N` players. When `seed` is provided, games must use `ctx_rng(seed, namespace=...)` and ignore player-specific history so every player on the same seed sees the exact same puzzle.
 - `async def act(ctx, state, *, player: UUID, action: str, payload: dict[str, Any]) -> tuple[State, ActionResult]` — Validates `player` membership and `action`, returns a *new* immutable state plus `{finished, events, outcomes}`, and raises `GameError` for domain/validation failures.
 - `public_view(ctx, state, *, viewer: UUID) -> dict[str, Any]` — Pure projection returning only what `viewer` is allowed to see. The server owns all secret answers and hidden hands; answers never leak before resolution.
-- `stats(storage, *, player_id: UUID, mode: str) -> dict[str, Any]` — Computes game-specific summaries from the shared `results` table.
+- `async def stats(storage, *, player_id: UUID, mode: str) -> dict[str, Any]` — Async aggregation over the shared `results` table (SQLite work offloaded via `asyncio.to_thread`).
+- **Lazy corpus access (`GameContext`):** Corpus-wide games (e.g., `where_from`) load local corpora lazily on first demand through `ctx_library(ctx)` (backed by `GameContext.library_loader` via `asyncio.to_thread`). If the corpus is not yet synced, the server returns HTTP `503` instructing the operator to run `uv run sefaria-games sync-tanakh`.
 
 **Why this stays WebSocket-ready:** Because `Session.players` is a `tuple[UUID, ...]`, state transitions are pure `state -> (new_state, result)` coroutines, `act()` takes `player: UUID`, `public_view()` takes `viewer: UUID`, and `act()` emits structured `events`, a future WebSocket room can drive the exact same game functions and broadcast per-viewer snapshots without touching any game code.
 
@@ -102,6 +103,7 @@ Every game lives in its own subpackage under `packages/games/` and exposes a fro
 - **Explicit `__all__` and linear `__init__.py`.**
   - Every module defines `__all__` as the single source of truth for its public surface.
   - Every `__init__.py` is strictly a linear sequence of `from .mod import *` lines (no logic, no duplicate hand-maintained export lists).
+  - Inside `packages/games/`, each game subpackage's `__init__.py` re-exports only its game-prefixed public API (e.g., `from .game import *` with `where_from_*` / `WhereFrom*` / `WHERE_FROM_*` names), leaving internal helpers in sibling submodules so `packages/games/src/games/__init__.py` stays collision-free as games grow.
   - Configure `ruff` with `per-file-ignores = {"**/__init__.py" = ["F403"]}` so wildcard imports are allowed *only* in `__init__.py`.
 
 ### 3. Import Discipline
@@ -115,8 +117,10 @@ Every game lives in its own subpackage under `packages/games/` and exposes a fro
   ```python
   from .deck import Deck, deck_build, deck_draw
   ```
-- **Everything else** (stdlib functions/constants, third-party libraries, and functions from other workspace packages) imports the entire namespace:
+- **Everything else** (stdlib functions/decorators/constants such as `@dataclasses.dataclass` and `@functools.cache`, third-party libraries, and functions from other workspace packages) imports the entire namespace:
   ```python
+  import dataclasses
+  import functools
   import httpx
   import sqlite3
   import sefaria
@@ -149,7 +153,8 @@ Every game lives in its own subpackage under `packages/games/` and exposes a fro
 - **Non-commercial license compliance:**
   - This project is strictly non-commercial. Never commit downloaded Sefaria corpora to git (`data/` is gitignored).
   - Record version title, license, and source/attribution metadata alongside cached texts, and always expose attribution + canonical Sefaria URLs to clients.
-  - Allow redistributable non-commercial licenses (`Public Domain`, `CC0`, `CC-BY`, `CC-BY-NC`); fail closed on `"Copyrighted"` or unknown/missing licenses when serving publicly.
+  - Allow redistributable non-commercial licenses (`Public Domain`, `CC0`, `CC-BY`, `CC-BY-NC`, including versioned and `-SA` variants such as `CC-BY 4.0` or `CC-BY-NC-SA 4.0`); fail closed on `Copyrighted`, `-ND` (NoDerivs), empty, or unrecognized licenses.
+- **API keys:** Support an optional `SEFARIA_API_KEY` environment variable sent via Sefaria's `x-api-key` header.
 - **Lazy cache first, deliberate persistence tiers:**
   - Do not run large bulk downloads on server startup. Start with a lazy SQLite cache (`data/cache.db`), and classify datasets intentionally as features grow:
     1. **Eagerly persisted / bulk** (explicit offline/CLI sync or `Sefaria-Export` for corpus-wide indexing)
