@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Which verse?</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { max-width: 40rem; margin: 2rem auto; padding: 0 1rem; font: 16px system-ui, sans-serif; }
+  .he { direction: rtl; font: 1.9rem/1.8 "SBL Hebrew", "Times New Roman", serif; }
+  .en { font: 1.35rem/1.6 Georgia, serif; }
+  .card { border: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: 8px; padding: .6rem 1rem; margin: .6rem 0; }
+  .card .he, .card .en { font-size: 1.2rem; margin: .3rem 0; }
+  input, button { font: inherit; padding: .45rem .7rem; }
+  #answer { width: 100%; box-sizing: border-box; margin-bottom: .5rem; }
+</style>
+<h1>Where is it from?</h1>
+<p>
+  <label>Player <input id="player" list="players" maxlength="40" value="David"></label>
+  <datalist id="players"></datalist>
+</p>
+<p>
+  <label><input type="radio" name="mode" value="book" checked> Book (Tanakh)</label>
+  <label><input type="radio" name="mode" value="parasha"> Parasha (Torah)</label>
+</p>
+<p>
+  <label><input type="radio" name="lang" value="he" checked> עברית</label>
+  <label><input type="radio" name="lang" value="en"> English (JPS 1985)</label>
+</p>
+<p id="verse"></p>
+<div id="hints"></div>
+<form id="form">
+  <input id="answer" dir="auto" autocomplete="off" placeholder="Book, optionally chapter: Shmuel / II Kings 4 / תהלים כג">
+  <button>Guess</button>
+  <button type="button" id="hint">Hint (−0.2)</button>
+  <button type="button" id="quit">Give up</button>
+  <button type="button" id="next" hidden>Next verse</button>
+</form>
+<p id="result" role="status"></p>
+<h2>Record</h2>
+<p id="totals"></p>
+<div id="confusions"></div>
+<p><button type="button" id="clear">Clear my record</button></p>
+<script>
+const $ = id => document.getElementById(id);
+let round = null;
+let shown = {verse: null, hints: []};
+const lang = () => document.querySelector("[name=lang]:checked").value;
+const player = () => $("player").value.trim() || "David";
+const who = () => `player=${encodeURIComponent(player())}`;
+const mode = () => document.querySelector("[name=mode]:checked").value;
+const PROMPTS = {
+  book: "Book, optionally chapter: Shmuel / II Kings 4 / תהלים כג",
+  parasha: "Parasha: Noach / Ki Tisa / בלק",
+};
+
+async function call(path, options) {
+  const response = await fetch(path, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.detail);
+  return data;
+}
+function fill(element, verse) {
+  const code = lang() === "en" && verse.en ? "en" : "he";
+  element.className = code;
+  element.lang = code;
+  element.dir = code === "he" ? "rtl" : "ltr";
+  element.textContent = verse[code];
+}
+function card(label, verse) {
+  const div = document.createElement("div");
+  div.className = "card";
+  div.append(label);
+  if (verse) {
+    const p = document.createElement("p");
+    fill(p, verse); div.append(p);
+  }
+  return div;
+}
+function render() {
+  if (!shown.verse) return;
+  fill($("verse"), shown.verse);
+  $("hints").replaceChildren(...shown.hints.map(h =>
+    card(h.note ? `${h.label}: ${h.note}` : h.label, h.verse)));
+}
+function show(data) {
+  round = data.id;
+  shown = data;
+  render();
+  $("hint").disabled = !data.more_hints;
+}
+function playing(on) {
+  for (const id of ["answer", "hint", "quit"]) $(id).hidden = !on;
+  $("form").querySelector("button").hidden = !on;
+  $("next").hidden = on;
+}
+async function next() {
+  $("result").textContent = ""; $("answer").value = "";
+  $("answer").placeholder = PROMPTS[mode()];
+  playing(true); show(await call(`/api/round?mode=${mode()}&${who()}`));
+  $("answer").focus();
+}
+async function record() {
+  const s = await call(`/api/stats?mode=${mode()}&${who()}`);
+  const names = await call("/api/players");
+  $("players").replaceChildren(...names.map(name => new Option(name)));
+  $("totals").textContent = `${s.correct} of ${s.played} correct, ${s.score} points`;
+  $("confusions").replaceChildren(...s.confusions.map(c =>
+    card(`${c.book}, mistaken for ${c.guess} (${c.count}×)`)));
+}
+async function finish(path, body) {
+  const r = await call(`/api/round/${round}/${path}`, {
+    method: "POST", headers: {"Content-Type": "application/json"}, body });
+  shown = {verse: r.verse, hints: shown.hints};
+  render();
+  const link = document.createElement("a");
+  link.href = r.url; link.target = "_blank"; link.textContent = r.parasha ? `${r.parasha}, ${r.ref}` : r.ref;
+  $("result").replaceChildren(
+    `${r.correct ? "Correct" : "Missed"}${r.chapter_bonus ? ", chapter too" : ""}. +${r.score}. `, link);
+  playing(false); $("next").focus(); record();
+}
+const report = error => { $("result").textContent = error.message; };
+$("form").onsubmit = e => {
+  e.preventDefault();
+  if ($("next").hidden) finish("guess", JSON.stringify({answer: $("answer").value})).catch(report);
+};
+$("hint").onclick = () => call(`/api/round/${round}/hint`, {method: "POST"}).then(show).catch(report);
+$("quit").onclick = () => finish("give-up").catch(report);
+$("next").onclick = () => next().catch(report);
+for (const radio of document.querySelectorAll("[name=mode]"))
+  radio.onchange = () => { next().catch(report); record().catch(report); };
+for (const radio of document.querySelectorAll("[name=lang]"))
+  radio.onchange = () => { localStorage.setItem("lang", radio.value); render(); };
+$("player").onchange = () => {
+  $("player").value = player();
+  localStorage.setItem("player", player());
+  next().catch(report); record().catch(report);
+};
+$("player").value = localStorage.getItem("player") || "David";
+$("clear").onclick = async () => {
+  if (!confirm(`Permanently delete every guess by ${player()}, in both modes?`)) return;
+  await call(`/api/record?${who()}`, {method: "DELETE"}).then(record).catch(report);
+};
+const saved = document.querySelector(`[name=lang][value="${localStorage.getItem("lang")}"]`);
+if (saved) saved.checked = true;
+next().catch(report); record().catch(report);
+</script>
+</html>
