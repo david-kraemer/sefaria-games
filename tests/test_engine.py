@@ -1,7 +1,6 @@
 """Offline tests for engine storage migrations, session eviction, RNG, and lifecycle auth."""
 
 import dataclasses
-import sqlite3
 import uuid
 from pathlib import Path
 from typing import Any
@@ -11,6 +10,7 @@ import engine
 import httpx
 import pytest
 import sefaria
+import sqlalchemy
 from engine import (
     ActionResult,
     Game,
@@ -27,21 +27,25 @@ def test_storage_migrations_are_idempotent(tmp_path: Path) -> None:
     db_path = tmp_path / "engine.db"
     handle = engine.storage_open(db_path)
     try:
-        mode = handle.conn.execute("PRAGMA journal_mode").fetchone()[0]
-        assert mode.lower() == "wal"
-        fk = handle.conn.execute("PRAGMA foreign_keys").fetchone()[0]
-        assert fk == 1
-        assert engine.storage_migrate(handle.conn) == ()
-        versions = [
-            row[0]
-            for row in handle.conn.execute("SELECT version FROM schema_migrations").fetchall()
-        ]
+        with handle.engine.connect() as conn:
+            mode = conn.execute(sqlalchemy.text("PRAGMA journal_mode")).scalar_one()
+            assert mode.lower() == "wal"
+            fk = conn.execute(sqlalchemy.text("PRAGMA foreign_keys")).scalar_one()
+            assert fk == 1
+        assert engine.storage_migrate(handle.engine) == ()
+        metadata = sqlalchemy.MetaData()
+        migrations = sqlalchemy.Table("schema_migrations", metadata, autoload_with=handle.engine)
+        with handle.engine.connect() as conn:
+            versions = list(conn.execute(sqlalchemy.select(migrations.c.version)).scalars().all())
         assert versions == [1]
     finally:
         engine.storage_close(handle)
 
-    with sqlite3.connect(db_path) as raw:
-        assert engine.storage_migrate(raw) == ()
+    reopened = engine.storage_open(db_path)
+    try:
+        assert engine.storage_migrate(reopened.engine) == ()
+    finally:
+        engine.storage_close(reopened)
 
 
 async def test_storage_players_and_results_isolation(tmp_path: Path) -> None:
@@ -87,6 +91,13 @@ async def test_storage_players_and_results_isolation(tmp_path: Path) -> None:
         assert deleted == 1
         assert await engine.storage_results_query(handle, player_id=alice, game="dummy") == ()
         assert len(await engine.storage_results_query(handle, player_id=bob, game="dummy")) == 1
+
+        # Deleting a player cascades to their results via ON DELETE CASCADE.
+        metadata = sqlalchemy.MetaData()
+        players = sqlalchemy.Table("players", metadata, autoload_with=handle.engine)
+        with handle.engine.begin() as conn:
+            conn.execute(sqlalchemy.delete(players).where(players.c.id == str(bob)))
+        assert await engine.storage_results_query(handle, player_id=bob, game="dummy") == ()
     finally:
         engine.storage_close(handle)
 
