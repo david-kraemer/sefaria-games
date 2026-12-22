@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sefaria Games</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { max-width: 42rem; margin: 2rem auto; padding: 0 1rem; font: 16px system-ui, sans-serif; }
+  .he { direction: rtl; font: 1.9rem/1.8 "SBL Hebrew", "Times New Roman", serif; }
+  .en { font: 1.35rem/1.6 Georgia, serif; }
+  .card { border: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: 8px; padding: .6rem 1rem; margin: .6rem 0; }
+  .card .he, .card .en { font-size: 1.2rem; margin: .3rem 0; }
+  .bar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-bottom: 1rem; }
+  .muted { opacity: .75; font-size: .9rem; }
+  input, button, select { font: inherit; padding: .4rem .65rem; }
+  .full-input { width: 100%; box-sizing: border-box; margin-bottom: .5rem; }
+</style>
+<header>
+  <h1>Sefaria Games</h1>
+  <div id="auth-bar" class="bar"></div>
+  <p id="auth-error" class="muted" role="alert"></p>
+  <div class="bar">
+    <label>Game <select id="game-select"></select></label>
+    <label><input type="radio" name="lang" value="he" checked> עברית</label>
+    <label><input type="radio" name="lang" value="en"> English (JPS 1985)</label>
+  </div>
+</header>
+<main id="game-root"></main>
+<script type="module" src="/web/shell.js"></script>
+</html>
