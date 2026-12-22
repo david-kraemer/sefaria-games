@@ -32,7 +32,6 @@ sefaria-games-server = { workspace = true }
 [tool.ruff]
 target-version = "py314"
 line-length = 100
-exclude = ["corpus.py", "parshiot.py", "rules.py", "serve.py", "test_game.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
