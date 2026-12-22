@@ -143,6 +143,24 @@ def test_game_plugins_export_game_prefixed_non_colliding_symbols() -> None:
                 seen[symbol] = game_dir.name
 
 
+def test_packages_never_import_sqlalchemy_orm_or_sqlite3() -> None:
+    for path in sorted(PACKAGES.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for level, module, names in _imported_roots(tree):
+            if level != 0 or module is None:
+                continue
+            assert module != "sqlite3" and not module.startswith("sqlite3."), (
+                f"{path.relative_to(ROOT)} must not import raw sqlite3 ({module!r})"
+            )
+            assert module != "sqlalchemy.orm" and not module.startswith("sqlalchemy.orm."), (
+                f"{path.relative_to(ROOT)} must not import sqlalchemy.orm ({module!r})"
+            )
+            if module == "sqlalchemy":
+                assert "orm" not in names, (
+                    f"{path.relative_to(ROOT)} must not import orm from sqlalchemy"
+                )
+
+
 def _extract_all(tree: ast.Module) -> list[str]:
     for stmt in tree.body:
         value: ast.expr | None = None
