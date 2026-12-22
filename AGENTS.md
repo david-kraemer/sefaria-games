@@ -25,7 +25,8 @@ uv run pytest
 - **Imports:**
   - Types may be imported directly from any module (`from pathlib import Path`, `from sefaria import Verse`).
   - Import symbols directly from our own submodules (`from .deck import Deck, deck_build`) — never `from . import deck`.
-  - Import the entire namespace for everything else (`import httpx`, `import sqlite3`, `import sefaria`).
+  - Import the entire namespace for everything else (`import httpx`, `import sqlalchemy`, `import sefaria`).
+- **SQLAlchemy Core only:** Express all database schemas and queries with SQLAlchemy Core objects (`Table`, `select`, `insert`, `update`, `delete`) — no raw SQL query strings (except SQLite `PRAGMA` setup) and never import `sqlalchemy.orm`. Map rows into frozen dataclasses.
 
 ## Boundaries & Security
 

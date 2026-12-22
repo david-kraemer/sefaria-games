@@ -19,9 +19,9 @@ sefaria-games/
 ├── data/                       # gitignored runtime corpora & SQLite DBs
 ├── packages/
 │   ├── sefaria/                # Async Sefaria client, lazy cache, QPM limiter, catalogs
-│   │   └── pyproject.toml      # deps: httpx (stdlib only otherwise)
+│   │   └── pyproject.toml      # deps: httpx, sqlalchemy
 │   ├── engine/                 # Game contract, registry, session store, SQLite storage
-│   │   └── pyproject.toml      # deps: sefaria-games-sefaria
+│   │   └── pyproject.toml      # deps: sefaria-games-sefaria, sqlalchemy
 │   ├── games/                  # Self-contained game plugins (where_from, ...)
 │   │   └── pyproject.toml      # deps: sefaria-games-engine, sefaria-games-sefaria
 │   └── server/                 # FastAPI app, auth, CLI entrypoint, barebones web harness
@@ -76,8 +76,12 @@ Every game lives in its own subpackage under `packages/games/` and exposes a fro
 - **Stats:** `GET /api/games/{game_id}/stats?mode=...` — Authenticated player's game-specific stats
 - **Account data:** `DELETE /api/me/record` — Authenticated player deletes their own results
 
-### 4. Persistence (`engine`)
-- Single SQLite database (`data/sefaria_games.db`) in WAL mode with two core tables:
+### 4. Persistence (`engine` & `sefaria`)
+- All relational persistence (both `data/sefaria_games.db` in `engine` and `data/cache.db` in `sefaria`) uses **SQLAlchemy Core** over SQLite in WAL mode:
+  - Declarative `MetaData` / `Table` / `Column` / `Index` definitions are the single source of truth for schema and column types.
+  - All queries are expressed as immutable SQLAlchemy Core expression objects (`select`, `insert`, `update`, `delete`, `sqlalchemy.dialects.sqlite.insert` for upserts) rather than literal SQL strings (`sqlalchemy.text` is reserved strictly for SQLite connection `PRAGMA` statements where no Core expression exists).
+  - **No ORM:** `sqlalchemy.orm` (mutable mapped classes, `Session`, `DeclarativeBase`) is forbidden; rows are mapped explicitly into `@dataclass(frozen=True)` records.
+- Core tables in `data/sefaria_games.db`:
   - `players`: `id` (UUID text PK), `username` (unique, `COLLATE NOCASE`), `password_hash`, `created_at`.
   - `results`: universal envelope (`id`, `played_at`, `player_id` FK, `game`, `mode`, `seed`, `won`, `score`, `turns`) plus `details` (JSON) for game-specific telemetry.
 - Schema upgrades are tracked idempotently in `schema_migrations`.
@@ -122,7 +126,7 @@ Every game lives in its own subpackage under `packages/games/` and exposes a fro
   import dataclasses
   import functools
   import httpx
-  import sqlite3
+  import sqlalchemy
   import sefaria
   ```
 
@@ -132,7 +136,8 @@ Every game lives in its own subpackage under `packages/games/` and exposes a fro
 - **Static checks are mandatory:**
   - `uv run ty check` (type checking; pin `ty` in `uv.lock`)
   - `uv run ruff check` and `uv run ruff format --check` (linting & formatting)
-- **Don't reinvent wheels.** Use the standard library and well-established libraries (`fastapi`, `httpx`, `argon2-cffi`, `itsdangerous`, `pydantic`, `sqlite3`, etc.) rather than custom crypto, parsers, or HTTP plumbing.
+- **Don't reinvent wheels.** Use the standard library and well-established libraries (`fastapi`, `httpx`, `sqlalchemy` Core, `argon2-cffi`, `itsdangerous`, `pydantic`, etc.) rather than custom crypto, parsers, query builders, or HTTP plumbing.
+- **SQLAlchemy Core only (no literal SQL, no ORM).** Express all table schemas and queries using SQLAlchemy Core objects (`MetaData`, `Table`, `select`, `insert`, `update`, `delete`). Do not write raw SQL strings (except SQLite connection `PRAGMA` setup) and never import `sqlalchemy.orm` or execute raw `sqlite3` SQL directly (enforced by boundary tests).
 
 ### 5. Strict Boundary Enforcement
 - Package boundaries are enforced by the `uv` workspace dependency graph (`sefaria` → `engine` → `games` → `server`), not convention alone.
