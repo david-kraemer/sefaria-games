@@ -1,0 +1,46 @@
+[project]
+name = "sefaria-games"
+version = "0.1.0"
+description = "Async, multi-game web platform built on Sefaria's library"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.14"
+dependencies = [
+    "sefaria-games-sefaria",
+    "sefaria-games-engine",
+    "sefaria-games-games",
+    "sefaria-games-server",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.4",
+    "pytest-asyncio>=1.0",
+    "ruff>=0.15",
+    "ty>=1.5",
+]
+
+[tool.uv.workspace]
+members = ["packages/*"]
+
+[tool.uv.sources]
+sefaria-games-sefaria = { workspace = true }
+sefaria-games-engine = { workspace = true }
+sefaria-games-games = { workspace = true }
+sefaria-games-server = { workspace = true }
+
+[tool.ruff]
+target-version = "py314"
+line-length = 100
+exclude = ["corpus.py", "parshiot.py", "rules.py", "serve.py", "test_game.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+per-file-ignores = {"**/__init__.py" = ["F403"]}
+
+[tool.ty.src]
+include = ["packages", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"

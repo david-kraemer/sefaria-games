@@ -1,0 +1,15 @@
+[project]
+name = "sefaria-games-engine"
+version = "0.1.0"
+description = "Transport-agnostic game contract, registry, session store, and SQLite storage"
+requires-python = ">=3.14"
+dependencies = [
+    "sefaria-games-sefaria",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/engine"]
