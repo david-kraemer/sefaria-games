@@ -2,7 +2,7 @@
 
 An async, multi-game web platform built on Sefaria's library.
 
-See [DESIGN.md](DESIGN.md) for the full architecture, contracts, and engineering rules, and [BRAINSTORM.md](BRAINSTORM.md) for future game ideas.
+See [DESIGN.md](DESIGN.md) for the full architecture, contracts, and engineering rules.
 
 ## Quick Start
 
