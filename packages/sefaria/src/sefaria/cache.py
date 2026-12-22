@@ -3,10 +3,14 @@
 import asyncio
 import dataclasses
 import json
-import sqlite3
 import time
 from pathlib import Path
 from typing import Any
+
+import sqlalchemy
+import sqlalchemy.dialects.sqlite
+import sqlalchemy.event
+from sqlalchemy import Engine
 
 from .license import Attribution, attribution_from_dict, attribution_to_dict
 
@@ -19,16 +23,6 @@ __all__ = [
     "cache_open",
     "cache_put",
 ]
-
-_CACHE_SCHEMA = """
-CREATE TABLE IF NOT EXISTS sefaria_cache (
-    key TEXT PRIMARY KEY,
-    payload_json TEXT NOT NULL,
-    attribution_json TEXT,
-    fetched_at REAL NOT NULL,
-    expires_at REAL NOT NULL
-)
-"""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -47,23 +41,25 @@ class CacheHandle:
     """Thin I/O handle for the async-offloaded SQLite Sefaria cache."""
 
     path: Path
-    conn: sqlite3.Connection
+    engine: Engine
     lock: asyncio.Lock
 
 
 def cache_open(path: Path) -> CacheHandle:
     """Open (or create) the SQLite cache database in WAL mode."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, check_same_thread=False)
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute(_CACHE_SCHEMA)
-    conn.commit()
-    return CacheHandle(path=path, conn=conn, lock=asyncio.Lock())
+    engine = sqlalchemy.create_engine(
+        sqlalchemy.URL.create("sqlite", database=str(path)),
+        connect_args={"check_same_thread": False},
+    )
+    sqlalchemy.event.listen(engine, "connect", _configure_sqlite_connection)
+    _METADATA.create_all(engine, checkfirst=True)
+    return CacheHandle(path=path, engine=engine, lock=asyncio.Lock())
 
 
 def cache_close(handle: CacheHandle) -> None:
-    """Close the underlying SQLite connection."""
-    handle.conn.close()
+    """Dispose the underlying SQLAlchemy engine and close pooled connections."""
+    handle.engine.dispose()
 
 
 async def cache_get(
@@ -75,7 +71,7 @@ async def cache_get(
     """Fetch a non-expired entry from the cache, returning None on miss or expiry."""
     ts = time.time() if now is None else now
     async with handle.lock:
-        return await asyncio.to_thread(_get_sync, handle.conn, key, ts)
+        return await asyncio.to_thread(_get_sync, handle.engine, key, ts)
 
 
 async def cache_put(
@@ -97,29 +93,52 @@ async def cache_put(
         expires_at=ts + ttl_seconds,
     )
     async with handle.lock:
-        await asyncio.to_thread(_put_sync, handle.conn, entry)
+        await asyncio.to_thread(_put_sync, handle.engine, entry)
     return entry
 
 
 async def cache_delete(handle: CacheHandle, key: str) -> None:
     """Delete a specific key from the cache."""
     async with handle.lock:
-        await asyncio.to_thread(_delete_sync, handle.conn, key)
+        await asyncio.to_thread(_delete_sync, handle.engine, key)
 
 
-def _get_sync(conn: sqlite3.Connection, key: str, now: float) -> CacheEntry | None:
-    row = conn.execute(
-        "SELECT payload_json, attribution_json, fetched_at, expires_at "
-        "FROM sefaria_cache WHERE key = ?",
-        (key,),
-    ).fetchone()
-    if row is None:
-        return None
-    payload_json, attribution_json, fetched_at, expires_at = row
-    if expires_at <= now:
-        conn.execute("DELETE FROM sefaria_cache WHERE key = ?", (key,))
-        conn.commit()
-        return None
+_METADATA = sqlalchemy.MetaData()
+
+_CACHE_TABLE = sqlalchemy.Table(
+    "sefaria_cache",
+    _METADATA,
+    sqlalchemy.Column("key", sqlalchemy.Text, primary_key=True),
+    sqlalchemy.Column("payload_json", sqlalchemy.Text, nullable=False),
+    sqlalchemy.Column("attribution_json", sqlalchemy.Text, nullable=True),
+    sqlalchemy.Column("fetched_at", sqlalchemy.Float, nullable=False),
+    sqlalchemy.Column("expires_at", sqlalchemy.Float, nullable=False),
+)
+
+
+def _configure_sqlite_connection(dbapi_connection: Any, _connection_record: Any) -> None:
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("PRAGMA journal_mode=WAL")
+    finally:
+        cursor.close()
+
+
+def _get_sync(engine: Engine, key: str, now: float) -> CacheEntry | None:
+    stmt = sqlalchemy.select(
+        _CACHE_TABLE.c.payload_json,
+        _CACHE_TABLE.c.attribution_json,
+        _CACHE_TABLE.c.fetched_at,
+        _CACHE_TABLE.c.expires_at,
+    ).where(_CACHE_TABLE.c.key == key)
+    with engine.begin() as conn:
+        row = conn.execute(stmt).one_or_none()
+        if row is None:
+            return None
+        payload_json, attribution_json, fetched_at, expires_at = row
+        if expires_at <= now:
+            conn.execute(sqlalchemy.delete(_CACHE_TABLE).where(_CACHE_TABLE.c.key == key))
+            return None
     attribution = (
         attribution_from_dict(json.loads(attribution_json))
         if attribution_json is not None
@@ -134,22 +153,33 @@ def _get_sync(conn: sqlite3.Connection, key: str, now: float) -> CacheEntry | No
     )
 
 
-def _put_sync(conn: sqlite3.Connection, entry: CacheEntry) -> None:
+def _put_sync(engine: Engine, entry: CacheEntry) -> None:
     payload_json = json.dumps(entry.payload, ensure_ascii=False)
     attribution_json = (
         json.dumps(attribution_to_dict(entry.attribution), ensure_ascii=False)
         if entry.attribution is not None
         else None
     )
-    with conn:
-        conn.execute(
-            "INSERT OR REPLACE INTO sefaria_cache "
-            "(key, payload_json, attribution_json, fetched_at, expires_at) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (entry.key, payload_json, attribution_json, entry.fetched_at, entry.expires_at),
-        )
+    insert_stmt = sqlalchemy.dialects.sqlite.insert(_CACHE_TABLE).values(
+        key=entry.key,
+        payload_json=payload_json,
+        attribution_json=attribution_json,
+        fetched_at=entry.fetched_at,
+        expires_at=entry.expires_at,
+    )
+    upsert_stmt = insert_stmt.on_conflict_do_update(
+        index_elements=[_CACHE_TABLE.c.key],
+        set_={
+            "payload_json": insert_stmt.excluded.payload_json,
+            "attribution_json": insert_stmt.excluded.attribution_json,
+            "fetched_at": insert_stmt.excluded.fetched_at,
+            "expires_at": insert_stmt.excluded.expires_at,
+        },
+    )
+    with engine.begin() as conn:
+        conn.execute(upsert_stmt)
 
 
-def _delete_sync(conn: sqlite3.Connection, key: str) -> None:
-    with conn:
-        conn.execute("DELETE FROM sefaria_cache WHERE key = ?", (key,))
+def _delete_sync(engine: Engine, key: str) -> None:
+    with engine.begin() as conn:
+        conn.execute(sqlalchemy.delete(_CACHE_TABLE).where(_CACHE_TABLE.c.key == key))

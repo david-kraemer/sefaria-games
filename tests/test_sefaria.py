@@ -65,8 +65,26 @@ async def test_cache_hit_and_ttl_expiry(tmp_path: Path) -> None:
         assert hit.payload == ["verse"]
         assert hit.attribution == attr
 
-        expired = await sefaria.cache_get(cache, "k1", now=1060.0)
+        # Upsert replaces existing payload and refreshes expiry.
+        await sefaria.cache_put(
+            cache,
+            "k1",
+            ["verse-v2"],
+            ttl_seconds=60.0,
+            attribution=None,
+            now=1020.0,
+        )
+        updated = await sefaria.cache_get(cache, "k1", now=1079.0)
+        assert updated is not None
+        assert updated.payload == ["verse-v2"]
+        assert updated.attribution is None
+
+        expired = await sefaria.cache_get(cache, "k1", now=1080.0)
         assert expired is None
+
+        await sefaria.cache_put(cache, "k2", {"ok": True}, ttl_seconds=60.0, now=1000.0)
+        await sefaria.cache_delete(cache, "k2")
+        assert await sefaria.cache_get(cache, "k2", now=1001.0) is None
     finally:
         sefaria.cache_close(cache)
 
