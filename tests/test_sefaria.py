@@ -1,0 +1,184 @@
+"""Offline tests for the sefaria package: text cleaning, caching, QPM limiting, and licensing."""
+
+import asyncio
+from pathlib import Path
+
+import httpx
+import pytest
+import sefaria
+from sefaria import Attribution, LicenseRejectedError, RateLimitError, Verse
+
+
+def test_clean_hebrew_keeps_qere_drops_ketiv_and_markup() -> None:
+    assert sefaria.text_clean_hebrew("<b>אָ֑ב</b> (גד) [הו]׃ {פ}") == "אָב הו"
+
+
+def test_skeleton_ignores_vowels_maqaf_vav_and_yod() -> None:
+    assert sefaria.text_skeleton("בְּרֵאשִׁ֖ית בָּרָא־אֱלֹהִים תּוֹרָה") == "בראשת ברא אלהם תרה"
+
+
+def test_clean_english_strips_nested_footnotes() -> None:
+    raw = (
+        'the chieftains<sup class="footnote-marker">a</sup>'
+        '<i class="footnote">See <i>Judg.</i> 2.</i> ruled,<br>'
+        "and the <span>L<small>ORD</small></span> <i>spoke</i>"
+        '<sup class="endFootnote">-a</sup><sup>b</sup>'
+    )
+    assert sefaria.text_clean_english(raw) == "the chieftains ruled, and the LORD spoke"
+
+
+@pytest.mark.parametrize(
+    ("license_name", "expected"),
+    [
+        ("Public Domain", True),
+        ("CC0", True),
+        ("CC-BY", True),
+        ("CC-BY 4.0", True),
+        ("CC-BY-NC", True),
+        ("CC-BY-NC 4.0", True),
+        ("CC-BY-SA", True),
+        ("Copyrighted", False),
+        ("CC-BY-NC-ND", False),
+        ("All Rights Reserved", False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_license_filtering_fails_closed(license_name: str | None, expected: bool) -> None:
+    assert sefaria.license_is_allowed(license_name) is expected
+
+
+async def test_cache_hit_and_ttl_expiry(tmp_path: Path) -> None:
+    cache = sefaria.cache_open(tmp_path / "cache.db")
+    try:
+        attr = Attribution(version_title="Tanach", license="Public Domain")
+        await sefaria.cache_put(
+            cache,
+            "k1",
+            ["verse"],
+            ttl_seconds=60.0,
+            attribution=attr,
+            now=1000.0,
+        )
+        hit = await sefaria.cache_get(cache, "k1", now=1059.0)
+        assert hit is not None
+        assert hit.payload == ["verse"]
+        assert hit.attribution == attr
+
+        expired = await sefaria.cache_get(cache, "k1", now=1060.0)
+        assert expired is None
+    finally:
+        sefaria.cache_close(cache)
+
+
+async def test_limiter_paces_and_fails_fast() -> None:
+    now = 0.0
+    sleeps: list[float] = []
+
+    async def fake_sleep(seconds: float) -> None:
+        nonlocal now
+        sleeps.append(seconds)
+        now += seconds
+
+    limiter = sefaria.limiter_create(
+        qpm=60.0,
+        burst=1.0,
+        max_wait_seconds=1.5,
+        clock=lambda: now,
+        sleep=fake_sleep,
+    )
+    assert await sefaria.limiter_acquire(limiter) == 0.0
+    assert await sefaria.limiter_acquire(limiter) == pytest.approx(1.0)
+    assert sleeps == [pytest.approx(1.0)]
+
+    # Burst exhausted at t=1.0; waiting 2.0s for cost=2 exceeds max_wait_seconds=1.5.
+    with pytest.raises(RateLimitError):
+        await sefaria.limiter_acquire(limiter, cost=2.0)
+
+
+async def test_client_lazy_cache_singleflight_and_retry(tmp_path: Path) -> None:
+    calls = 0
+    sleep_delays: list[float] = []
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(429, headers={"Retry-After": "0.1"})
+        started.set()
+        await release.wait()
+        return httpx.Response(
+            200,
+            json={
+                "versions": [
+                    {
+                        "versionTitle": "Rashi on Torah",
+                        "license": "CC-BY",
+                        "versionSource": "https://www.sefaria.org",
+                        "text": ["<b>פֵּירוּשׁ</b> {פ}"],
+                    }
+                ]
+            },
+        )
+
+    async def fake_sleep(seconds: float) -> None:
+        sleep_delays.append(seconds)
+
+    cache = sefaria.cache_open(tmp_path / "cache.db")
+    client = sefaria.sefaria_client_create(
+        cache=cache,
+        transport=httpx.MockTransport(handler),
+        limiter=sefaria.limiter_create(qpm=600.0, burst=10.0, sleep=fake_sleep),
+        sleep=fake_sleep,
+    )
+    try:
+        tasks = [
+            asyncio.create_task(
+                sefaria.sefaria_text_fetch(client, "Rashi on Genesis.1.1", version="hebrew")
+            )
+            for _ in range(5)
+        ]
+        await started.wait()
+        release.set()
+        results = await asyncio.gather(*tasks)
+
+        # Singleflight coalesced all 5 concurrent callers into 1 logical fetch (1 retry + 1 OK).
+        assert calls == 2
+        assert sleep_delays == [pytest.approx(0.1)]
+        assert all(r.attribution.license == "CC-BY" for r in results)
+
+        # Subsequent call hits SQLite cache with zero additional upstream HTTP requests.
+        cached = await sefaria.sefaria_text_fetch(client, "Rashi on Genesis.1.1", version="hebrew")
+        assert calls == 2
+        assert cached.text == ["<b>פֵּירוּשׁ</b> {פ}"]
+    finally:
+        await sefaria.sefaria_client_close(client)
+        sefaria.cache_close(cache)
+
+
+async def test_client_rejects_copyrighted_license_and_rashi_degrades() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "versions": [
+                    {
+                        "versionTitle": "Proprietary Edition",
+                        "license": "Copyrighted",
+                        "text": ["Secret commentary"],
+                    }
+                ]
+            },
+        )
+
+    client = sefaria.sefaria_client_create(transport=httpx.MockTransport(handler))
+    try:
+        with pytest.raises(LicenseRejectedError):
+            await sefaria.sefaria_text_fetch(client, "Rashi on Genesis.1.1", version="hebrew")
+
+        verse = Verse("Genesis", 1, 1, ("בְּרֵאשִׁית", "בָּרָא", "אֱלֹהִים"))
+        assert await sefaria.sefaria_rashi_fetch(client, verse) is None
+    finally:
+        await sefaria.sefaria_client_close(client)
