@@ -3,6 +3,7 @@
 import asyncio
 import dataclasses
 import json
+import os
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -76,6 +77,7 @@ def sefaria_client_create(
     transport: httpx.AsyncBaseTransport | None = None,
     limiter: RateLimiter | None = None,
     base_url: str = SEFARIA_API_BASE,
+    api_key: str | None = None,
     timeout_seconds: float = 15.0,
     default_ttl_seconds: float = 86400.0 * 7,
     max_retries: int = 3,
@@ -84,10 +86,12 @@ def sefaria_client_create(
 ) -> SefariaClient:
     """Create an async Sefaria client handle."""
     owns_http = http_client is None
+    resolved_key = os.environ.get("SEFARIA_API_KEY") if api_key is None else api_key
+    headers = {"x-api-key": resolved_key} if resolved_key else None
     http = (
         http_client
         if http_client is not None
-        else httpx.AsyncClient(timeout=timeout_seconds, transport=transport)
+        else httpx.AsyncClient(timeout=timeout_seconds, transport=transport, headers=headers)
     )
     return SefariaClient(
         http=http,

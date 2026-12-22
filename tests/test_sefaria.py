@@ -182,3 +182,22 @@ async def test_client_rejects_copyrighted_license_and_rashi_degrades() -> None:
         assert await sefaria.sefaria_rashi_fetch(client, verse) is None
     finally:
         await sefaria.sefaria_client_close(client)
+
+
+async def test_client_sends_api_key_header_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen_headers: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_headers.append(request.headers.get("x-api-key"))
+        return httpx.Response(
+            200,
+            json={"versions": [{"versionTitle": "V", "license": "CC0", "text": ["ok"]}]},
+        )
+
+    monkeypatch.setenv("SEFARIA_API_KEY", "sfr_test_key")
+    client = sefaria.sefaria_client_create(transport=httpx.MockTransport(handler))
+    try:
+        await sefaria.sefaria_text_fetch(client, "Genesis.1.1")
+        assert seen_headers == ["sfr_test_key"]
+    finally:
+        await sefaria.sefaria_client_close(client)
