@@ -41,4 +41,4 @@ uv run pytest
 
 - **Minimal, high-value tests only:** No test beats a cargo-culted test. Let `ty` verify structural/type guarantees; test real domain invariants, tricky parsing, secrecy, auth, caching/rate-limiting, migrations, and boundary rules. All tests must run completely offline.
 - **Capabilities first:** Keep the web harness barebones and functional; defer visual polish and frontend framework choices unless explicitly asked.
-- **Small, atomic commits:** Prefer small, single-purpose commits over large dumps, keeping all checks green at every commit. Update [DESIGN.md](DESIGN.md) when contracts or rules change.
+- **Branches & PRs:** Never commit work directly to `main`. Always branch off `main` (e.g., `sefgames-<n>/<slug>`), keep commits small and atomic with all checks green on every commit, and open a PR for review. Update [DESIGN.md](DESIGN.md) when contracts or rules change.
