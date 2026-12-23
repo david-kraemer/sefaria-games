@@ -2,6 +2,8 @@
 
 import argparse
 import asyncio
+import os
+import secrets
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -13,6 +15,8 @@ from .app import app_create
 __all__ = [
     "server_main",
 ]
+
+_PACKAGES_DIR = Path(__file__).resolve().parents[3]
 
 
 def server_main(argv: Sequence[str] | None = None) -> None:
@@ -27,6 +31,20 @@ def server_main(argv: Sequence[str] | None = None) -> None:
         return
 
     host = "0.0.0.0" if args.lan else args.host
+    if args.reload:
+        os.environ["SEFARIA_GAMES_DATA_DIR"] = str(data_dir)
+        os.environ.setdefault("SEFARIA_GAMES_SECRET", secrets.token_urlsafe(32))
+        reload_dirs = [str(_PACKAGES_DIR)] if _PACKAGES_DIR.is_dir() else None
+        uvicorn.run(
+            "server:app_create",
+            host=host,
+            port=args.port,
+            factory=True,
+            reload=True,
+            reload_dirs=reload_dirs,
+        )
+        return
+
     app = app_create(data_dir=data_dir)
     uvicorn.run(app, host=host, port=args.port)
 
@@ -40,6 +58,11 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--lan", action="store_true", help="Bind to 0.0.0.0 for LAN access")
     parser.add_argument("--host", default="127.0.0.1", help="Host address to bind")
     parser.add_argument("--port", type=int, default=8000, help="Port to bind (default: 8000)")
+    parser.add_argument(
+        "--reload",
+        action="store_true",
+        help="Auto-reload when workspace packages change",
+    )
 
     subparsers = parser.add_subparsers(dest="command")
 
@@ -48,6 +71,11 @@ def _build_parser() -> argparse.ArgumentParser:
     serve_cmd.add_argument("--lan", action="store_true", help="Bind to 0.0.0.0 for LAN access")
     serve_cmd.add_argument("--host", default="127.0.0.1", help="Host address to bind")
     serve_cmd.add_argument("--port", type=int, default=8000, help="Port to bind")
+    serve_cmd.add_argument(
+        "--reload",
+        action="store_true",
+        help="Auto-reload when workspace packages change",
+    )
 
     sync_cmd = subparsers.add_parser("sync-tanakh", help="Explicitly download Tanakh corpus files")
     sync_cmd.add_argument("--data-dir", default="data", help="Runtime data directory")

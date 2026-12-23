@@ -19,6 +19,9 @@ uv run sefaria-games sync-tanakh
 # Start the local server at http://127.0.0.1:8000
 uv run sefaria-games serve
 
+# Auto-reload on edits across workspace packages (keeps session cookies valid across reloads)
+uv run sefaria-games serve --reload
+
 # Or accept connections on your local network
 uv run sefaria-games serve --lan
 ```

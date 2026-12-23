@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import dataclasses
+import os
 import uuid
 from collections.abc import AsyncGenerator
 from pathlib import Path
@@ -66,7 +67,11 @@ def app_create(
     auth_config: AuthConfig | None = None,
 ) -> FastAPI:
     """Create the FastAPI application with optional dependency overrides for testing."""
-    root_data = _DEFAULT_DATA_DIR if data_dir is None else data_dir
+    root_data = (
+        Path(os.environ.get("SEFARIA_GAMES_DATA_DIR", str(_DEFAULT_DATA_DIR)))
+        if data_dir is None
+        else data_dir
+    )
     owns_storage = storage is None
     resolved_storage = (
         storage

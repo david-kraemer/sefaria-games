@@ -18,6 +18,7 @@ dev = [
     "pytest-asyncio>=1.0",
     "ruff>=0.15",
     "ty>=1.5",
+    "watchfiles>=1.0",
 ]
 
 [tool.uv.workspace]
