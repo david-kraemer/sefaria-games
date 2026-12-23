@@ -1,8 +1,13 @@
-"""Hot-or-Cold Tanakh (Scroll Deduction) game plugin conforming to the engine Game contract."""
+"""Hot-or-Cold Tanakh (Scroll Deduction) game plugin conforming to the engine Game contract.
+
+Each guess reports exact unit distance and direction along the canonical 36-book Tanakh or
+54-parasha Torah scroll alongside division-match and heat-tier cues. Exact distance is
+intentional: deducing the target from distance rewards mental recall of canonical scroll order.
+"""
 
 import dataclasses
 import random
-from typing import Any
+from typing import Any, Literal, cast
 from uuid import UUID
 
 import engine
@@ -19,6 +24,9 @@ from engine import (
 from sefaria import Attribution, BilingualText, BookRef, Verse
 
 from .scroll import (
+    ScrollDirection,
+    ScrollHeat,
+    ScrollMode,
     scroll_division,
     scroll_divisions_meta,
     scroll_feedback_text,
@@ -32,6 +40,7 @@ __all__ = [
     "HOT_COLD_MANIFEST",
     "HOT_COLD_MAX_ATTEMPTS",
     "HotColdGuess",
+    "HotColdMode",
     "HotColdResolution",
     "HotColdState",
     "hot_cold_act",
@@ -40,6 +49,8 @@ __all__ = [
     "hot_cold_start",
     "hot_cold_stats",
 ]
+
+type HotColdMode = Literal["book", "parasha"]
 
 HOT_COLD_MAX_ATTEMPTS = 6
 HOT_COLD_CHAPTER_BONUS = 0.5
@@ -67,10 +78,10 @@ class HotColdGuess:
     total_units: int
     position: float
     division: str
-    direction: str
+    direction: ScrollDirection
     distance: int
     same_division: bool
-    heat: str
+    heat: ScrollHeat
     feedback: str
 
 
@@ -90,7 +101,7 @@ class HotColdState:
     """Immutable state for one round of Hot-or-Cold Tanakh."""
 
     player: UUID
-    mode: str
+    mode: HotColdMode
     unit_name: str
     verse: Verse
     verse_texts: BilingualText
@@ -124,11 +135,14 @@ async def hot_cold_start(
         raise GameError("Hot-or-Cold Tanakh is a single-player game.", status_code=422)
     if mode not in HOT_COLD_MANIFEST.modes:
         raise GameError(f"Unsupported mode {mode!r}.", status_code=422)
+    resolved_mode = cast(HotColdMode, mode)
 
     library = await engine.ctx_library(ctx)
-    deck = engine.deck_build(library, mode)
+    deck = engine.deck_build(library, resolved_mode)
     rng = (
-        engine.ctx_rng(seed, namespace=f"hot_cold:{mode}") if seed is not None else random.Random()
+        engine.ctx_rng(seed, namespace=f"hot_cold:{resolved_mode}")
+        if seed is not None
+        else random.Random()
     )
     unit_name, verse = engine.deck_draw(deck, rng=rng)
     attributions = tuple(
@@ -138,7 +152,7 @@ async def hot_cold_start(
     )
     return HotColdState(
         player=players[0],
-        mode=mode,
+        mode=resolved_mode,
         unit_name=unit_name,
         verse=verse,
         verse_texts=engine.deck_texts(deck, verse),
@@ -163,7 +177,13 @@ async def hot_cold_act(
     if action == "guess":
         return _apply_guess(state, payload)
     if action == "give_up":
-        return _resolve(state, guesses=state.guesses, won=False, chapter_bonus=False, gave_up=True)
+        return _resolve(
+            state,
+            guesses=state.guesses,
+            won=False,
+            chapter_bonus=False,
+            gave_up=True,
+        )
     raise GameError(f"Unknown action {action!r}.", status_code=422)
 
 
@@ -184,8 +204,8 @@ def hot_cold_public_view(
         "attempts_used": attempts_used,
         "attempts_remaining": max(0, state.max_attempts - attempts_used),
         "total_units": total_units,
-        "divisions": list(scroll_divisions_meta(state.mode)),
-        "guesses": [_guess_to_dict(guess) for guess in state.guesses],
+        "divisions": [dataclasses.asdict(div) for div in scroll_divisions_meta(state.mode)],
+        "guesses": [dataclasses.asdict(guess) for guess in state.guesses],
         "attributions": [sefaria.attribution_to_dict(attr) for attr in state.attributions],
     }
     if state.resolution is not None:
@@ -233,11 +253,16 @@ async def hot_cold_stats(
     win_turns: list[int] = []
     for row in won_rows:
         raw_attempts = row.details.get("attempts")
-        attempts = raw_attempts if isinstance(raw_attempts, int) and raw_attempts > 0 else row.turns
+        attempts = (
+            raw_attempts
+            if isinstance(raw_attempts, int)
+            and not isinstance(raw_attempts, bool)
+            and raw_attempts > 0
+            else row.turns
+        )
         win_turns.append(attempts)
         key = str(attempts)
-        if key in distribution:
-            distribution[key] += 1
+        distribution[key] = distribution.get(key, 0) + 1
 
     average_turns = round(sum(win_turns) / len(win_turns), 2) if win_turns else None
     return {
@@ -261,7 +286,7 @@ def _apply_guess(
     target_pos = scroll_position(state.mode, state.unit_name)
     diff = target_pos.index - guess_pos.index
     distance = abs(diff)
-    direction = "exact" if diff == 0 else ("later" if diff > 0 else "earlier")
+    direction: ScrollDirection = "exact" if diff == 0 else ("later" if diff > 0 else "earlier")
     division = scroll_division(state.mode, parsed.book)
     same_division = division == scroll_division(state.mode, state.unit_name)
     heat = scroll_heat(distance, guess_pos.total_units)
@@ -291,6 +316,14 @@ def _apply_guess(
         feedback=feedback,
     )
     new_guesses = (*state.guesses, guess)
+    guess_event = {
+        "type": "guess_recorded",
+        "unit": guess.unit,
+        "direction": guess.direction,
+        "distance": guess.distance,
+        "same_division": guess.same_division,
+        "heat": guess.heat,
+    }
 
     if direction == "exact":
         return _resolve(
@@ -299,6 +332,7 @@ def _apply_guess(
             won=True,
             chapter_bonus=chapter_bonus,
             gave_up=False,
+            preceding_events=(guess_event,),
         )
     if len(new_guesses) >= state.max_attempts:
         return _resolve(
@@ -307,6 +341,7 @@ def _apply_guess(
             won=False,
             chapter_bonus=False,
             gave_up=False,
+            preceding_events=(guess_event,),
         )
 
     new_state = dataclasses.replace(
@@ -314,18 +349,10 @@ def _apply_guess(
         guesses=new_guesses,
         turns=state.turns + 1,
     )
-    event = {
-        "type": "guess_recorded",
-        "unit": guess.unit,
-        "direction": guess.direction,
-        "distance": guess.distance,
-        "same_division": guess.same_division,
-        "heat": guess.heat,
-    }
-    return new_state, ActionResult(finished=False, events=(event,))
+    return new_state, ActionResult(finished=False, events=(guess_event,))
 
 
-def _parse_guess(mode: str, payload: dict[str, Any]) -> BookRef:
+def _parse_guess(mode: ScrollMode, payload: dict[str, Any]) -> BookRef:
     raw_answer = payload.get("answer")
     if not isinstance(raw_answer, str) or not raw_answer.strip():
         raise GameError("Please enter an answer.", status_code=422)
@@ -350,6 +377,7 @@ def _resolve(
     won: bool,
     chapter_bonus: bool,
     gave_up: bool,
+    preceding_events: tuple[dict[str, Any], ...] = (),
 ) -> tuple[HotColdState, ActionResult]:
     attempts = len(guesses)
     score = _compute_score(won=won, attempts=attempts, chapter_bonus=chapter_bonus)
@@ -381,7 +409,7 @@ def _resolve(
             "gave_up": gave_up,
         },
     )
-    event = {
+    resolved_event = {
         "type": "resolved",
         "won": won,
         "chapter_bonus": chapter_bonus,
@@ -391,7 +419,7 @@ def _resolve(
     }
     return new_state, ActionResult(
         finished=True,
-        events=(event,),
+        events=(*preceding_events, resolved_event),
         outcomes=(outcome,),
     )
 
@@ -402,18 +430,3 @@ def _compute_score(*, won: bool, attempts: int, chapter_bonus: bool) -> float:
     base = max(0.2, 1.0 - 0.15 * max(0, attempts - 1))
     bonus = HOT_COLD_CHAPTER_BONUS if chapter_bonus else 0.0
     return round(base + bonus, 2)
-
-
-def _guess_to_dict(guess: HotColdGuess) -> dict[str, Any]:
-    return {
-        "unit": guess.unit,
-        "index": guess.index,
-        "total_units": guess.total_units,
-        "position": guess.position,
-        "division": guess.division,
-        "direction": guess.direction,
-        "distance": guess.distance,
-        "same_division": guess.same_division,
-        "heat": guess.heat,
-        "feedback": guess.feedback,
-    }
