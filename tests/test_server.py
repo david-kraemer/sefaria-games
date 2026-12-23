@@ -172,6 +172,19 @@ def test_http_gameplay_cross_player_isolation_and_record_deletion(tmp_path: Path
         hc_id = hc_created.json()["session_id"]
         assert "resolution" not in hc_created.json()["view"]
 
+        # Active GET succeeds for Alice and rejects Bob with 403.
+        hc_get = alice.get(f"/api/games/hot_cold/sessions/{hc_id}")
+        assert hc_get.status_code == 200
+        assert "resolution" not in hc_get.json()["view"]
+        assert bob.get(f"/api/games/hot_cold/sessions/{hc_id}").status_code == 403
+        assert (
+            bob.post(
+                f"/api/games/hot_cold/sessions/{hc_id}/action",
+                json={"action": "give_up", "payload": {}},
+            ).status_code
+            == 403
+        )
+
         hc_step1 = alice.post(
             f"/api/games/hot_cold/sessions/{hc_id}/action",
             json={"action": "guess", "payload": {"answer": "Noach"}},
@@ -187,4 +200,5 @@ def test_http_gameplay_cross_player_isolation_and_record_deletion(tmp_path: Path
         assert hc_step2.status_code == 200
         assert hc_step2.json()["finished"] is True
         assert hc_step2.json()["view"]["resolution"]["won"] is True
+        assert alice.get(f"/api/games/hot_cold/sessions/{hc_id}").status_code == 404
         assert alice.get("/api/games/hot_cold/stats?mode=parasha").json()["won"] == 1

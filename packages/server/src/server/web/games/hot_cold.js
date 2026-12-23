@@ -63,8 +63,12 @@ export function mount(container, ctx) {
   `;
 
   const el = (id) => container.querySelector(`#${id}`);
+  let mounted = true;
   let sessionId = null;
   let view = null;
+  let pendingAction = false;
+  let startToken = 0;
+  let statsToken = 0;
 
   const mode = () => container.querySelector("[name=hc-mode]:checked").value;
 
@@ -81,6 +85,19 @@ export function mount(container, ctx) {
     el("hc-guess").hidden = !active;
     el("hc-quit").hidden = !active;
     el("hc-next").hidden = active;
+  }
+
+  function clearBoard(message = "") {
+    sessionId = null;
+    view = null;
+    el("hc-form").hidden = true;
+    el("hc-scroll").hidden = true;
+    el("hc-table").hidden = true;
+    el("hc-history").replaceChildren();
+    el("hc-verse").textContent = "";
+    el("hc-attempts").textContent = "";
+    el("hc-attribution").textContent = "";
+    el("hc-result").textContent = message;
   }
 
   function renderScroll() {
@@ -165,11 +182,11 @@ export function mount(container, ctx) {
   }
 
   function render() {
-    if (!view) return;
+    if (!mounted || !view) return;
     fillVerse(el("hc-verse"), view.verse);
     el("hc-attempts").textContent = view.finished
-      ? `Finished in ${view.attempts_used} of ${view.max_attempts} attempts.`
-      : `Attempt ${view.attempts_used} of ${view.max_attempts} (${view.attempts_remaining} remaining)`;
+      ? `Finished in ${view.attempts_used} of ${view.max_attempts} guesses.`
+      : `${view.attempts_used} of ${view.max_attempts} guesses used (${view.attempts_remaining} remaining)`;
 
     renderScroll();
     renderHistory();
@@ -197,103 +214,147 @@ export function mount(container, ctx) {
   }
 
   function report(err) {
+    if (!mounted) return;
     el("hc-result").textContent = err.message;
   }
 
   async function loadStats() {
+    if (!mounted) return;
+    const token = ++statsToken;
     if (!ctx.getUser()) {
       el("hc-totals").textContent = "Sign in to play and track your record.";
       el("hc-distribution").textContent = "";
       return;
     }
-    const stats = await ctx.api(`/api/games/hot_cold/stats?mode=${encodeURIComponent(mode())}`);
-    const avg = stats.average_turns !== null ? `, avg ${stats.average_turns} turns` : "";
-    el("hc-totals").textContent =
-      `${stats.won} of ${stats.played} won, ${stats.score} points${avg}`;
-    const distEntries = Object.entries(stats.distribution || {}).map(
-      ([tries, count]) => `${tries}: ${count}`,
-    );
-    el("hc-distribution").textContent = distEntries.length
-      ? `Wins by attempts: ${distEntries.join(" · ")}`
-      : "";
+    const selectedMode = mode();
+    try {
+      const stats = await ctx.api(
+        `/api/games/hot_cold/stats?mode=${encodeURIComponent(selectedMode)}`,
+      );
+      if (!mounted || token !== statsToken) return;
+      const avg = stats.average_turns !== null ? `, avg ${stats.average_turns} turns` : "";
+      el("hc-totals").textContent =
+        `${stats.won} of ${stats.played} won, ${stats.score} points${avg}`;
+      const distEntries = Object.entries(stats.distribution || {}).map(
+        ([tries, count]) => `${tries}: ${count}`,
+      );
+      el("hc-distribution").textContent = distEntries.length
+        ? `Wins by attempts: ${distEntries.join(" · ")}`
+        : "";
+    } catch (err) {
+      if (!mounted || token !== statsToken) return;
+      report(err);
+    }
   }
 
   async function startSession() {
+    if (!mounted) return;
+    const token = ++startToken;
     if (!ctx.getUser()) {
-      el("hc-form").hidden = true;
-      el("hc-scroll").hidden = true;
-      el("hc-table").hidden = true;
-      el("hc-verse").textContent = "";
-      el("hc-attempts").textContent = "";
-      el("hc-result").textContent = "Sign in or register above to start playing.";
+      clearBoard("Sign in or register above to start playing.");
       await loadStats();
       return;
     }
-    el("hc-result").textContent = "";
+    const selectedMode = mode();
+    clearBoard();
     el("hc-answer").value = "";
-    el("hc-answer").placeholder = PROMPTS[mode()];
+    el("hc-answer").placeholder = PROMPTS[selectedMode];
     const seed = el("hc-seed").value.trim() || null;
-    const data = await ctx.api("/api/games/hot_cold/sessions", {
-      method: "POST",
-      body: JSON.stringify({ mode: mode(), seed }),
-    });
-    sessionId = data.session_id;
-    view = data.view;
-    el("hc-form").hidden = false;
-    setPlaying(true);
-    render();
-    el("hc-answer").focus();
+    try {
+      const data = await ctx.api("/api/games/hot_cold/sessions", {
+        method: "POST",
+        body: JSON.stringify({ mode: selectedMode, seed }),
+      });
+      if (!mounted || token !== startToken) return;
+      sessionId = data.session_id;
+      view = data.view;
+      el("hc-form").hidden = false;
+      setPlaying(true);
+      render();
+      el("hc-answer").focus();
+    } catch (err) {
+      if (!mounted || token !== startToken) return;
+      clearBoard(err.message);
+    }
   }
 
   async function sendAction(action, payload = {}) {
+    if (!mounted || !sessionId || pendingAction) return;
+    const activeSessionId = sessionId;
+    const activeToken = startToken;
+    pendingAction = true;
+    el("hc-guess").disabled = true;
+    el("hc-quit").disabled = true;
     el("hc-result").textContent = "";
-    const data = await ctx.api(`/api/games/hot_cold/sessions/${sessionId}/action`, {
-      method: "POST",
-      body: JSON.stringify({ action, payload }),
-    });
-    view = data.view;
-    el("hc-answer").value = "";
-    render();
-    if (data.finished) {
-      el("hc-next").focus();
-      await loadStats();
-    } else {
-      el("hc-answer").focus();
+    try {
+      const data = await ctx.api(`/api/games/hot_cold/sessions/${activeSessionId}/action`, {
+        method: "POST",
+        body: JSON.stringify({ action, payload }),
+      });
+      if (!mounted || activeToken !== startToken) return;
+      view = data.view;
+      el("hc-answer").value = "";
+      if (data.finished) {
+        sessionId = null;
+      }
+      render();
+      if (data.finished) {
+        el("hc-next").focus();
+        await loadStats();
+      } else {
+        el("hc-answer").focus();
+      }
+    } catch (err) {
+      if (!mounted || activeToken !== startToken) return;
+      report(err);
+    } finally {
+      pendingAction = false;
+      if (mounted) {
+        el("hc-guess").disabled = false;
+        el("hc-quit").disabled = false;
+      }
     }
   }
 
   el("hc-form").onsubmit = (event) => {
     event.preventDefault();
     if (!el("hc-next").hidden) return;
-    sendAction("guess", { answer: el("hc-answer").value }).catch(report);
+    sendAction("guess", { answer: el("hc-answer").value });
   };
-  el("hc-quit").onclick = () => sendAction("give_up").catch(report);
-  el("hc-next").onclick = () => startSession().catch(report);
-  el("hc-start").onclick = () => startSession().catch(report);
+  el("hc-quit").onclick = () => sendAction("give_up");
+  el("hc-next").onclick = () => startSession();
+  el("hc-start").onclick = () => startSession();
   el("hc-clear").onclick = async () => {
-    if (!ctx.getUser()) return;
+    if (!mounted || !ctx.getUser()) return;
     if (!confirm("Permanently delete your entire game record?")) return;
-    await ctx.api("/api/me/record", { method: "DELETE" }).then(loadStats).catch(report);
+    try {
+      await ctx.api("/api/me/record", { method: "DELETE" });
+      if (!mounted) return;
+      await loadStats();
+    } catch (err) {
+      report(err);
+    }
   };
   for (const radio of container.querySelectorAll("[name=hc-mode]")) {
     radio.onchange = () => {
-      startSession().catch(report);
-      loadStats().catch(report);
+      startSession();
+      loadStats();
     };
   }
 
-  startSession().catch(report);
-  loadStats().catch(report);
+  startSession();
+  loadStats();
 
   return {
     onLangChange: () => render(),
     onAuthChange: () => {
-      sessionId = null;
-      view = null;
-      startSession().catch(report);
-      loadStats().catch(report);
+      startSession();
+      loadStats();
     },
     unmount: () => {
+      mounted = false;
+      startToken += 1;
+      statsToken += 1;
       container.replaceChildren();
     },
   };
