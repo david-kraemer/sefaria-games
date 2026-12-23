@@ -170,5 +170,6 @@ Every game lives in its own subpackage under `packages/games/` and exposes a fro
   - Deduplicate concurrent cache misses via async singleflight so traffic spikes never multiply upstream calls.
 
 ### 8. Git Hygiene
+- **Feature branches & PR review:** All work happens on a dedicated branch off `main` (e.g., `sefgames-2/hot-cold-tanakh`, `docs/...`), never committed directly to `main`, and is merged only after review via a Pull Request.
 - **Small, atomic commits** over large dumps. Each commit should do one coherent thing and leave `ty`, `ruff`, and `pytest` green.
 - Update `DESIGN.md` whenever an architectural contract or rule changes.
