@@ -1,6 +1,7 @@
-"""Book, chapter, Hebrew numeral, and parasha answer parsing."""
+"""Book, chapter, Hebrew numeral, and parasha reference parsing."""
 
 import dataclasses
+import functools
 import re
 
 from .catalog import book_family
@@ -11,7 +12,7 @@ __all__ = [
     "BOOK_ALIASES",
     "BOOK_PARTS",
     "BOOK_PHRASES",
-    "BookAnswer",
+    "BookRef",
     "SPLIT_BOOKS",
     "book_chapter_matches",
     "book_parse",
@@ -83,15 +84,15 @@ BOOK_PARTS: dict[str, int] = {
 
 
 @dataclasses.dataclass(frozen=True)
-class BookAnswer:
-    """Parsed player guess for book mode (with optional split-book part and chapter)."""
+class BookRef:
+    """Parsed Tanakh book reference with optional split-book part and chapter."""
 
     book: str
     part: int | None = None
     chapter: int | None = None
 
 
-def book_parse(text: str) -> BookAnswer | None:
+def book_parse(text: str) -> BookRef | None:
     """Parse e.g. ``II Kings 4``, ``shmuel b 12``, ``תהלים כג``, or ``job``."""
     cleaned = " ".join(re.sub(r"[^a-z0-9א-ת]+", " ", text.lower()).split())
     for name, book in _book_names():
@@ -111,7 +112,7 @@ def book_parse(text: str) -> BookAnswer | None:
         chapter = _parse_number(after[0]) if after else None
         if after and chapter is None:
             return None
-        return BookAnswer(book=book, part=part, chapter=chapter)
+        return BookRef(book=book, part=part, chapter=chapter)
     return None
 
 
@@ -125,19 +126,20 @@ def parasha_parse(text: str) -> str | None:
     return None
 
 
-def book_chapter_matches(answer: BookAnswer, verse: Verse) -> bool:
-    """Return True when the guessed chapter (and part for split books) matches ``verse``."""
+def book_chapter_matches(ref: BookRef, verse: Verse) -> bool:
+    """Return True when the parsed chapter (and part for split books) matches ``verse``."""
     expected_part: int | None = None
     if book_family(verse.book) in SPLIT_BOOKS:
         expected_part = 2 if verse.book.startswith("II ") else 1
-    return answer.part == expected_part and answer.chapter == verse.chapter
+    return ref.part == expected_part and ref.chapter == verse.chapter
 
 
 def _text_squash(text: str) -> str:
     return re.sub(r"[^a-zא-ת]", "", text.lower())
 
 
-def _book_names() -> list[tuple[str, str]]:
+@functools.cache
+def _book_names() -> tuple[tuple[str, str], ...]:
     """All accepted book spellings, longest first."""
     names: list[tuple[str, str]] = []
     for book, aliases in BOOK_ALIASES.items():
@@ -147,7 +149,7 @@ def _book_names() -> list[tuple[str, str]]:
                 names.append((phrase, book))
                 rest = rest.replace(phrase, "")
         names.extend((alias, book) for alias in (book.lower(), *rest.split()))
-    return sorted(names, key=lambda pair: -len(pair[0]))
+    return tuple(sorted(names, key=lambda pair: -len(pair[0])))
 
 
 def _parse_number(token: str) -> int | None:

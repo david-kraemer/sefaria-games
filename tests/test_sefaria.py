@@ -1,19 +1,12 @@
-"""Offline tests for the sefaria package: cleaning, catalog, parsing, decks, cache, and QPM."""
+"""Offline tests for the sefaria package: cleaning, catalog, parsing, cache, and QPM."""
 
 import asyncio
-import random
 from pathlib import Path
 
 import httpx
 import pytest
 import sefaria
-from sefaria import Attribution, BookAnswer, LicenseRejectedError, RateLimitError, Verse
-
-SAMPLE_RAW = {
-    "I Samuel": [["אָלֶף בֵּית גִּימֶל דָּלֶת", "הֵא זַיִן חֵית"]],
-    "II Samuel": [["אָלֶף בֵּית גִּימֶל", "טֵית כָּף לָמֶד"]],
-    "Psalms": [["מֵם נוּן סָמֶךְ עַיִן פֵּא צָדִי קוֹף", "רֵישׁ שִׁין תָּו"]],
-}
+from sefaria import Attribution, BookRef, LicenseRejectedError, RateLimitError, Verse
 
 
 def test_clean_hebrew_keeps_qere_drops_ketiv_and_markup() -> None:
@@ -231,20 +224,20 @@ async def test_client_sends_api_key_header_from_env(monkeypatch: pytest.MonkeyPa
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        ("Shmuel", BookAnswer("Samuel")),
-        ("II Kings 4", BookAnswer("Kings", 2, 4)),
-        ("shmuel b 12", BookAnswer("Samuel", 2, 12)),
-        ("שמואל ב יב", BookAnswer("Samuel", 2, 12)),
-        ("תהלים כג", BookAnswer("Psalms", None, 23)),
-        ("Song of Songs 2", BookAnswer("Song of Songs", None, 2)),
-        ("שיר השירים", BookAnswer("Song of Songs")),
-        ("job", BookAnswer("Job")),
-        ("joel", BookAnswer("Joel")),
+        ("Shmuel", BookRef("Samuel")),
+        ("II Kings 4", BookRef("Kings", 2, 4)),
+        ("shmuel b 12", BookRef("Samuel", 2, 12)),
+        ("שמואל ב יב", BookRef("Samuel", 2, 12)),
+        ("תהלים כג", BookRef("Psalms", None, 23)),
+        ("Song of Songs 2", BookRef("Song of Songs", None, 2)),
+        ("שיר השירים", BookRef("Song of Songs")),
+        ("job", BookRef("Job")),
+        ("joel", BookRef("Joel")),
         ("banana", None),
         ("job or joel", None),
     ],
 )
-def test_book_parse(text: str, expected: BookAnswer | None) -> None:
+def test_book_parse(text: str, expected: BookRef | None) -> None:
     assert sefaria.book_parse(text) == expected
 
 
@@ -257,6 +250,11 @@ def test_canonical_books_parse_and_map_to_sections() -> None:
         assert parsed is not None
         assert parsed.book == family
         assert sefaria.book_section(book) == sefaria.book_section(family)
+
+    # Non-canonical prefixed names must be rejected rather than silently stripped.
+    for invalid in ("I Genesis", "II Psalms", "Unknown"):
+        with pytest.raises(KeyError):
+            sefaria.book_section(invalid)
 
 
 @pytest.mark.parametrize(
@@ -285,29 +283,3 @@ def test_parshiot_partition_the_torah() -> None:
     assert sum(len(v) for v in units.values()) == sum(len(v) for v in library.verses.values())
     assert sefaria.parasha_book("Bereshit") == "Genesis"
     assert sefaria.parasha_book("V'Zot HaBerachah") == "Deuteronomy"
-
-
-def test_uniqueness_ignores_plene_spelling_and_split_part() -> None:
-    library = sefaria.library_index(SAMPLE_RAW | {"Job": [["אלף בת גמל דלת"]]})
-    deck = sefaria.deck_build(library, "book")
-    first = library.verses["I Samuel"][0]
-    second = library.verses["II Samuel"][1]
-    assert not sefaria.deck_is_unique(deck, "Samuel", first)
-    assert sefaria.deck_is_unique(deck, "Samuel", second)
-
-
-def test_identical_english_gloss_is_rejected() -> None:
-    library = sefaria.library_index(SAMPLE_RAW, {"I Samuel": [["Same."]], "Psalms": [["Same!"]]})
-    deck = sefaria.deck_build(library, "book")
-    verse = library.verses["I Samuel"][0]
-    assert not sefaria.deck_is_unique(deck, "Samuel", verse)
-    assert sefaria.deck_texts(deck, verse).en == "Same."
-
-
-def test_review_miss_weighting_prefers_missed_units() -> None:
-    library = sefaria.library_index(SAMPLE_RAW)
-    deck = sefaria.deck_build(library, "book")
-    rng = random.Random(42)
-    for _ in range(20):
-        unit_name, _ = sefaria.deck_draw(deck, rng=rng, review=("Psalms",), review_rate=1.0)
-        assert unit_name == "Psalms"

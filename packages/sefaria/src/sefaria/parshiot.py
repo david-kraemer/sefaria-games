@@ -1,12 +1,15 @@
-"""The 54 weekly Torah portions: start boundaries, canonical order, and accepted spellings.
+"""The 54 weekly Torah portions: start boundaries, canonical order, and corpus partitioning.
 
 Boundaries follow Sefaria's ``Parasha`` alternate structure.
 """
+
+from .text import Library, Verse
 
 __all__ = [
     "PARASHA_ORDER",
     "PARSHIOT",
     "parasha_book",
+    "parasha_units",
 ]
 
 # name, book, first chapter, first verse, comma-separated aliases
@@ -69,16 +72,34 @@ PARSHIOT: tuple[tuple[str, str, int, int, str], ...] = (
         "Deuteronomy",
         33,
         1,
-        "vezot habracha,vezos habracha,zot habracha,וזאת הברכה,וזאת הברכה",
+        "vezot habracha,vezos habracha,zot habracha,וזאת הברכה",
     ),
 )
 
 PARASHA_ORDER: tuple[str, ...] = tuple(name for name, *_ in PARSHIOT)
 """All 54 weekly Torah portions in canonical order."""
 
-_PARASHA_BOOKS: dict[str, str] = {name: book for name, book, *_ in PARSHIOT}
-
 
 def parasha_book(parasha: str) -> str:
     """Return the canonical Chumash book for ``parasha``."""
     return _PARASHA_BOOKS[parasha]
+
+
+def parasha_units(library: Library) -> dict[str, tuple[Verse, ...]]:
+    """Partition Torah verses across the 54 weekly portions."""
+    units: dict[str, tuple[Verse, ...]] = {}
+    for idx, (name, book, chapter, number, _) in enumerate(PARSHIOT):
+        stop = (999, 0)
+        if idx + 1 < len(PARSHIOT) and PARSHIOT[idx + 1][1] == book:
+            stop = (PARSHIOT[idx + 1][2], PARSHIOT[idx + 1][3])
+        verses = tuple(
+            v
+            for v in library.verses.get(book, ())
+            if (chapter, number) <= (v.chapter, v.number) < stop
+        )
+        if verses:
+            units[name] = verses
+    return units
+
+
+_PARASHA_BOOKS: dict[str, str] = {name: book for name, book, *_ in PARSHIOT}

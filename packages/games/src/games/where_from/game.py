@@ -10,6 +10,7 @@ import engine
 import sefaria
 from engine import (
     ActionResult,
+    Deck,
     Game,
     GameContext,
     GameError,
@@ -17,7 +18,7 @@ from engine import (
     GameOutcome,
     StorageHandle,
 )
-from sefaria import Attribution, BilingualText, BookAnswer, Deck, Verse
+from sefaria import Attribution, BilingualText, BookRef, Verse
 
 __all__ = [
     "WHERE_FROM_CHAPTER_BONUS",
@@ -112,7 +113,7 @@ async def where_from_start(
         raise GameError(f"Unsupported mode {mode!r}.", status_code=422)
 
     library = await engine.ctx_library(ctx)
-    deck = sefaria.deck_build(library, mode)
+    deck = engine.deck_build(library, mode)
 
     if seed is not None:
         rng = engine.ctx_rng(seed, namespace=f"where_from:{mode}")
@@ -123,7 +124,7 @@ async def where_from_start(
         review = await _recent_miss_units(ctx.storage, player_id=players[0], mode=mode)
         review_rate = WHERE_FROM_REVIEW_RATE
 
-    unit_name, verse = sefaria.deck_draw(deck, rng=rng, review=review, review_rate=review_rate)
+    unit_name, verse = engine.deck_draw(deck, rng=rng, review=review, review_rate=review_rate)
     attributions = tuple(
         attr
         for attr in (library.hebrew_attribution, library.english_attribution)
@@ -134,7 +135,7 @@ async def where_from_start(
         mode=mode,
         unit_name=unit_name,
         verse=verse,
-        verse_texts=sefaria.deck_texts(deck, verse),
+        verse_texts=engine.deck_texts(deck, verse),
         attributions=attributions,
     )
 
@@ -254,12 +255,12 @@ async def _apply_hint(
             break
         if kind == "neighbor":
             library = await engine.ctx_library(ctx)
-            deck = sefaria.deck_build(library, state.mode)
+            deck = engine.deck_build(library, state.mode)
             neighbor = _neighbor_verse(deck, state.unit_name, state.verse)
             if neighbor is None:
                 continue
             label, other = neighbor
-            revealed = WhereFromHintCard(label=label, verse=sefaria.deck_texts(deck, other))
+            revealed = WhereFromHintCard(label=label, verse=engine.deck_texts(deck, other))
             break
         if kind == "rashi":
             rashi = await sefaria.sefaria_rashi_fetch(ctx.sefaria, state.verse)
@@ -299,7 +300,7 @@ def _apply_guess(
         parasha = sefaria.parasha_parse(raw_answer)
         if parasha is None:
             raise GameError("No parasha recognized. Try e.g. 'Noach'.", status_code=422)
-        return _resolve(state, parsed=BookAnswer(book=parasha), gave_up=False)
+        return _resolve(state, parsed=BookRef(book=parasha), gave_up=False)
 
     parsed = sefaria.book_parse(raw_answer)
     if parsed is None:
@@ -313,7 +314,7 @@ def _apply_guess(
 def _resolve(
     state: WhereFromState,
     *,
-    parsed: BookAnswer | None,
+    parsed: BookRef | None,
     gave_up: bool,
 ) -> tuple[WhereFromState, ActionResult]:
     correct = parsed is not None and parsed.book == state.unit_name

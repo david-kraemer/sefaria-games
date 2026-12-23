@@ -1,6 +1,7 @@
 """Offline tests for engine storage migrations, session eviction, RNG, and lifecycle auth."""
 
 import dataclasses
+import random
 import uuid
 from pathlib import Path
 from typing import Any
@@ -241,3 +242,46 @@ async def test_lifecycle_enforces_participant_auth_and_persists_outcome(tmp_path
     finally:
         await sefaria.sefaria_client_close(client)
         engine.storage_close(storage)
+
+
+SAMPLE_DECK_RAW = {
+    "I Samuel": [["אָלֶף בֵּית גִּימֶל דָּלֶת", "הֵא זַיִן חֵית"]],
+    "II Samuel": [["אָלֶף בֵּית גִּימֶל", "טֵית כָּף לָמֶד"]],
+    "Psalms": [["מֵם נוּן סָמֶךְ עַיִן פֵּא צָדִי קוֹף", "רֵישׁ שִׁין תָּו"]],
+}
+
+
+def test_deck_uniqueness_immutability_and_mode_validation() -> None:
+    library = sefaria.library_index(SAMPLE_DECK_RAW | {"Job": [["אלף בת גמל דלת"]]})
+    deck = engine.deck_build(library, "book")
+    first = library.verses["I Samuel"][0]
+    second = library.verses["II Samuel"][1]
+    assert not engine.deck_is_unique(deck, "Samuel", first)
+    assert engine.deck_is_unique(deck, "Samuel", second)
+
+    # Cached Deck mappings are read-only MappingProxyType views.
+    units_obj: Any = deck.units
+    with pytest.raises(TypeError):
+        units_obj["Bogus"] = ()
+
+    with pytest.raises(ValueError, match="Unsupported deck mode"):
+        engine.deck_build(library, "invalid-mode")
+
+
+def test_deck_identical_english_gloss_is_rejected() -> None:
+    library = sefaria.library_index(
+        SAMPLE_DECK_RAW, {"I Samuel": [["Same."]], "Psalms": [["Same!"]]}
+    )
+    deck = engine.deck_build(library, "book")
+    verse = library.verses["I Samuel"][0]
+    assert not engine.deck_is_unique(deck, "Samuel", verse)
+    assert engine.deck_texts(deck, verse).en == "Same."
+
+
+def test_deck_review_miss_weighting_prefers_missed_units() -> None:
+    library = sefaria.library_index(SAMPLE_DECK_RAW)
+    deck = engine.deck_build(library, "book")
+    rng = random.Random(42)
+    for _ in range(20):
+        unit_name, _ = engine.deck_draw(deck, rng=rng, review=("Psalms",), review_rate=1.0)
+        assert unit_name == "Psalms"

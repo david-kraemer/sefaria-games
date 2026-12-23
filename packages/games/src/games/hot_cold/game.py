@@ -16,7 +16,7 @@ from engine import (
     GameOutcome,
     StorageHandle,
 )
-from sefaria import Attribution, BilingualText, BookAnswer, Verse
+from sefaria import Attribution, BilingualText, BookRef, Verse
 
 from .scroll import (
     scroll_division,
@@ -126,11 +126,11 @@ async def hot_cold_start(
         raise GameError(f"Unsupported mode {mode!r}.", status_code=422)
 
     library = await engine.ctx_library(ctx)
-    deck = sefaria.deck_build(library, mode)
+    deck = engine.deck_build(library, mode)
     rng = (
         engine.ctx_rng(seed, namespace=f"hot_cold:{mode}") if seed is not None else random.Random()
     )
-    unit_name, verse = sefaria.deck_draw(deck, rng=rng)
+    unit_name, verse = engine.deck_draw(deck, rng=rng)
     attributions = tuple(
         attr
         for attr in (library.hebrew_attribution, library.english_attribution)
@@ -141,7 +141,7 @@ async def hot_cold_start(
         mode=mode,
         unit_name=unit_name,
         verse=verse,
-        verse_texts=sefaria.deck_texts(deck, verse),
+        verse_texts=engine.deck_texts(deck, verse),
         attributions=attributions,
     )
 
@@ -325,7 +325,7 @@ def _apply_guess(
     return new_state, ActionResult(finished=False, events=(event,))
 
 
-def _parse_guess(mode: str, payload: dict[str, Any]) -> BookAnswer:
+def _parse_guess(mode: str, payload: dict[str, Any]) -> BookRef:
     raw_answer = payload.get("answer")
     if not isinstance(raw_answer, str) or not raw_answer.strip():
         raise GameError("Please enter an answer.", status_code=422)
@@ -333,7 +333,7 @@ def _parse_guess(mode: str, payload: dict[str, Any]) -> BookAnswer:
         parasha = sefaria.parasha_parse(raw_answer)
         if parasha is None:
             raise GameError("No parasha recognized. Try e.g. 'Noach'.", status_code=422)
-        return BookAnswer(book=parasha)
+        return BookRef(book=parasha)
     parsed = sefaria.book_parse(raw_answer)
     if parsed is None:
         raise GameError(

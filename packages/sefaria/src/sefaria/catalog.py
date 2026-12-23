@@ -86,14 +86,18 @@ BOOK_FAMILIES: tuple[str, ...] = tuple(dict.fromkeys(book_family(book) for book 
 
 def book_section(book: str) -> str:
     """Return ``Torah``, ``Nevi'im``, or ``Ketuvim`` for a canonical book or family name."""
-    family = book_family(book)
-    for name, books in TANAKH_SECTIONS.items():
-        if book in books or any(book_family(b) == family for b in books):
-            return name
-    raise KeyError(f"Unknown Tanakh book: {book!r}")
+    return _BOOK_SECTIONS[book]
 
 
 def sefaria_ref_url(book: str, chapter: int, verse: int) -> str:
     """Build the canonical Sefaria web URL for a specific verse."""
     slug = f"{book}.{chapter}.{verse}".replace(" ", "_")
     return f"{SEFARIA_WEB_BASE}{slug}"
+
+
+_BOOK_SECTIONS: dict[str, str] = {
+    key: section
+    for section, books in TANAKH_SECTIONS.items()
+    for book in books
+    for key in (book, book_family(book))
+}
