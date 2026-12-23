@@ -1,12 +1,18 @@
 """Canonical Tanakh catalog and Sefaria URL helpers."""
 
+import re
+
 __all__ = [
+    "BOOK_FAMILIES",
+    "BOOK_ORDER",
     "CHAPTERS",
     "DEFAULT_ENGLISH_VERSION",
     "DEFAULT_HEBREW_VERSION",
     "SEFARIA_API_BASE",
     "SEFARIA_WEB_BASE",
     "TANAKH_SECTIONS",
+    "book_family",
+    "book_section",
     "sefaria_ref_url",
 ]
 
@@ -59,13 +65,32 @@ CHAPTERS: dict[str, int] = {
 }
 """Canonical Tanakh order with chapter counts used to reject partial downloads."""
 
-_BOOK_ORDER = tuple(CHAPTERS)
+BOOK_ORDER: tuple[str, ...] = tuple(CHAPTERS)
+"""All 39 canonical Tanakh books in order."""
 
 TANAKH_SECTIONS: dict[str, tuple[str, ...]] = {
-    "Torah": _BOOK_ORDER[:5],
-    "Nevi'im": _BOOK_ORDER[5:26],
-    "Ketuvim": _BOOK_ORDER[26:],
+    "Torah": BOOK_ORDER[:5],
+    "Nevi'im": BOOK_ORDER[5:26],
+    "Ketuvim": BOOK_ORDER[26:],
 }
+
+
+def book_family(book: str) -> str:
+    """Collapse ``I``/``II`` prefixes so split books share one family name."""
+    return re.sub(r"^I{1,2} ", "", book)
+
+
+BOOK_FAMILIES: tuple[str, ...] = tuple(dict.fromkeys(book_family(book) for book in BOOK_ORDER))
+"""The 36 canonical Tanakh book families in order (I/II Samuel, Kings, Chronicles merged)."""
+
+
+def book_section(book: str) -> str:
+    """Return ``Torah``, ``Nevi'im``, or ``Ketuvim`` for a canonical book or family name."""
+    family = book_family(book)
+    for name, books in TANAKH_SECTIONS.items():
+        if book in books or any(book_family(b) == family for b in books):
+            return name
+    raise KeyError(f"Unknown Tanakh book: {book!r}")
 
 
 def sefaria_ref_url(book: str, chapter: int, verse: int) -> str:

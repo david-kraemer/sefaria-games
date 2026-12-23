@@ -1,105 +1,20 @@
 """Offline domain tests for the where_from game plugin."""
 
-import random
 import uuid
 from pathlib import Path
 
 import engine
 import games
-import games.where_from.deck as wf_deck
-import games.where_from.parse as wf_parse
-import games.where_from.parshiot as wf_parshiot
 import httpx
 import pytest
 import sefaria
 from engine import GameContext, GameError, GameOutcome
-from games.where_from.parse import BookAnswer
 
 RAW = {
     "I Samuel": [["אָלֶף בֵּית גִּימֶל דָּלֶת", "הֵא זַיִן חֵית"]],
     "II Samuel": [["אָלֶף בֵּית גִּימֶל", "טֵית כָּף לָמֶד"]],
     "Psalms": [["מֵם נוּן סָמֶךְ עַיִן פֵּא צָדִי קוֹף", "רֵישׁ שִׁין תָּו"]],
 }
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        ("Shmuel", BookAnswer("Samuel")),
-        ("II Kings 4", BookAnswer("Kings", 2, 4)),
-        ("shmuel b 12", BookAnswer("Samuel", 2, 12)),
-        ("שמואל ב יב", BookAnswer("Samuel", 2, 12)),
-        ("תהלים כג", BookAnswer("Psalms", None, 23)),
-        ("Song of Songs 2", BookAnswer("Song of Songs", None, 2)),
-        ("שיר השירים", BookAnswer("Song of Songs")),
-        ("job", BookAnswer("Job")),
-        ("joel", BookAnswer("Joel")),
-        ("banana", None),
-        ("job or joel", None),
-    ],
-)
-def test_book_parse(text: str, expected: BookAnswer | None) -> None:
-    assert wf_parse.book_parse(text) == expected
-
-
-def test_every_canonical_book_parses_to_its_family() -> None:
-    for book in sefaria.CHAPTERS:
-        family = wf_parse.book_family(book)
-        parsed = wf_parse.book_parse(family)
-        assert parsed is not None
-        assert parsed.book == family
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        ("parashat ki tisa", "Ki Tisa"),
-        ("פרשת לך־לך", "Lech Lecha"),
-        ("Behaalotcha", "Beha'alotcha"),
-        ("shoftim", "Shoftim"),
-        ("bo", "Bo"),
-        ("genesis", None),
-    ],
-)
-def test_parasha_parse(text: str, expected: str | None) -> None:
-    assert wf_parse.parasha_parse(text) == expected
-
-
-def test_parshiot_partition_the_torah() -> None:
-    raw = {
-        book: [["א ב ג"] * 60 for _ in range(sefaria.CHAPTERS[book])]
-        for book in sefaria.TANAKH_SECTIONS["Torah"]
-    }
-    library = sefaria.library_index(raw)
-    units = wf_deck.parasha_units(library)
-    assert len(units) == len(wf_parshiot.PARSHIOT) == 54
-    assert sum(len(v) for v in units.values()) == sum(len(v) for v in library.verses.values())
-
-
-def test_uniqueness_ignores_plene_spelling_and_split_part() -> None:
-    library = sefaria.library_index(RAW | {"Job": [["אלף בת גמל דלת"]]})
-    deck = wf_deck.deck_build(library, "book")
-    first = library.verses["I Samuel"][0]
-    second = library.verses["II Samuel"][1]
-    assert not wf_deck.deck_is_unique(deck, "Samuel", first)
-    assert wf_deck.deck_is_unique(deck, "Samuel", second)
-
-
-def test_identical_english_gloss_is_rejected() -> None:
-    library = sefaria.library_index(RAW, {"I Samuel": [["Same."]], "Psalms": [["Same!"]]})
-    deck = wf_deck.deck_build(library, "book")
-    verse = library.verses["I Samuel"][0]
-    assert not wf_deck.deck_is_unique(deck, "Samuel", verse)
-    assert wf_deck.deck_texts(deck, verse).en == "Same."
-
-
-def test_review_miss_weighting_prefers_missed_units() -> None:
-    library = sefaria.library_index(RAW)
-    deck = wf_deck.deck_build(library, "book")
-    rng = random.Random(42)
-    for _ in range(20):
-        unit_name, _ = wf_deck.deck_draw(deck, rng=rng, review=("Psalms",), review_rate=1.0)
-        assert unit_name == "Psalms"
 
 
 async def test_seeded_start_is_deterministic_regardless_of_player_history(tmp_path: Path) -> None:

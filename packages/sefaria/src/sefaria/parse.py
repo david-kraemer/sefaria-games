@@ -3,10 +3,9 @@
 import dataclasses
 import re
 
-import sefaria
-from sefaria import Verse
-
+from .catalog import book_family
 from .parshiot import PARSHIOT
+from .text import Verse
 
 __all__ = [
     "BOOK_ALIASES",
@@ -15,9 +14,7 @@ __all__ = [
     "BookAnswer",
     "SPLIT_BOOKS",
     "book_chapter_matches",
-    "book_family",
     "book_parse",
-    "book_section",
     "parasha_parse",
 ]
 
@@ -126,16 +123,6 @@ def parasha_parse(text: str) -> str | None:
         if key in candidates:
             return name
     return None
-
-
-def book_family(book: str) -> str:
-    """Collapse ``I``/``II`` prefixes so split books share one family name."""
-    return re.sub(r"^I{1,2} ", "", book)
-
-
-def book_section(book: str) -> str:
-    """Return ``Torah``, ``Nevi'im``, or ``Ketuvim`` for a canonical book name."""
-    return next(name for name, books in sefaria.TANAKH_SECTIONS.items() if book in books)
 
 
 def book_chapter_matches(answer: BookAnswer, verse: Verse) -> bool:

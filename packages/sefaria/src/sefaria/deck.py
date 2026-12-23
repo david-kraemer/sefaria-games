@@ -1,4 +1,4 @@
-"""Deck construction, bilingual uniqueness checks, weighted drawing, and neighbor hints."""
+"""Deck construction, bilingual uniqueness checks, and weighted verse drawing."""
 
 import dataclasses
 import functools
@@ -6,11 +6,9 @@ import random
 import re
 from collections.abc import Sequence
 
-import sefaria
-from sefaria import Library, Verse
-
-from .parse import book_family
+from .catalog import book_family
 from .parshiot import PARSHIOT
+from .text import Library, Verse, text_skeleton
 
 __all__ = [
     "BilingualText",
@@ -19,7 +17,6 @@ __all__ = [
     "deck_build",
     "deck_draw",
     "deck_is_unique",
-    "deck_neighbor",
     "deck_texts",
     "parasha_units",
 ]
@@ -37,7 +34,7 @@ class BilingualText:
 
 @dataclasses.dataclass(frozen=True, eq=False)
 class Deck:
-    """The verses of one game mode, grouped by the target answer unit."""
+    """The verses of one corpus partitioning, grouped by target answer unit."""
 
     units: dict[str, tuple[Verse, ...]]
     skeletons: dict[str, str]
@@ -57,7 +54,7 @@ def deck_build(library: Library, mode: str) -> Deck:
             units[family] = units.get(family, ()) + verses
 
     skeletons = {
-        name: f" {sefaria.text_skeleton(' '.join(w for v in verses for w in v.words))} "
+        name: f" {text_skeleton(' '.join(w for v in verses for w in v.words))} "
         for name, verses in units.items()
     }
     glosses = {
@@ -110,7 +107,7 @@ def deck_draw(
 
 def deck_is_unique(deck: Deck, unit_name: str, verse: Verse) -> bool:
     """Return True iff the verse occurs only in ``unit_name`` in Hebrew and English."""
-    he_needle = f" {sefaria.text_skeleton(' '.join(verse.words))} "
+    he_needle = f" {text_skeleton(' '.join(verse.words))} "
     if [name for name, text in deck.skeletons.items() if he_needle in text] != [unit_name]:
         return False
     if verse.ref not in deck.english:
@@ -122,17 +119,6 @@ def deck_is_unique(deck: Deck, unit_name: str, verse: Verse) -> bool:
 def deck_texts(deck: Deck, verse: Verse) -> BilingualText:
     """Return the Hebrew and optional English strings for ``verse``."""
     return BilingualText(he=" ".join(verse.words), en=deck.english.get(verse.ref))
-
-
-def deck_neighbor(deck: Deck, unit_name: str, verse: Verse) -> tuple[str, Verse] | None:
-    """Return an adjacent verse from the same unit so the hint cannot mislead."""
-    verses = deck.units[unit_name]
-    if len(verses) < 2:
-        return None
-    idx = verses.index(verse)
-    if idx + 1 < len(verses):
-        return "The following verse", verses[idx + 1]
-    return "The preceding verse", verses[idx - 1]
 
 
 def _english_gloss(text: str) -> str:

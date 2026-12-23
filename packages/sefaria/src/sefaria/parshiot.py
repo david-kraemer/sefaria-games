@@ -1,9 +1,13 @@
-"""The 54 weekly Torah portions: start boundaries and accepted spellings.
+"""The 54 weekly Torah portions: start boundaries, canonical order, and accepted spellings.
 
 Boundaries follow Sefaria's ``Parasha`` alternate structure.
 """
 
-__all__ = ["PARSHIOT"]
+__all__ = [
+    "PARASHA_ORDER",
+    "PARSHIOT",
+    "parasha_book",
+]
 
 # name, book, first chapter, first verse, comma-separated aliases
 PARSHIOT: tuple[tuple[str, str, int, int, str], ...] = (
@@ -68,3 +72,13 @@ PARSHIOT: tuple[tuple[str, str, int, int, str], ...] = (
         "vezot habracha,vezos habracha,zot habracha,וזאת הברכה,וזאת הברכה",
     ),
 )
+
+PARASHA_ORDER: tuple[str, ...] = tuple(name for name, *_ in PARSHIOT)
+"""All 54 weekly Torah portions in canonical order."""
+
+_PARASHA_BOOKS: dict[str, str] = {name: book for name, book, *_ in PARSHIOT}
+
+
+def parasha_book(parasha: str) -> str:
+    """Return the canonical Chumash book for ``parasha``."""
+    return _PARASHA_BOOKS[parasha]

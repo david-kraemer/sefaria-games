@@ -1,12 +1,19 @@
-"""Offline tests for the sefaria package: text cleaning, caching, QPM limiting, and licensing."""
+"""Offline tests for the sefaria package: cleaning, catalog, parsing, decks, cache, and QPM."""
 
 import asyncio
+import random
 from pathlib import Path
 
 import httpx
 import pytest
 import sefaria
-from sefaria import Attribution, LicenseRejectedError, RateLimitError, Verse
+from sefaria import Attribution, BookAnswer, LicenseRejectedError, RateLimitError, Verse
+
+SAMPLE_RAW = {
+    "I Samuel": [["אָלֶף בֵּית גִּימֶל דָּלֶת", "הֵא זַיִן חֵית"]],
+    "II Samuel": [["אָלֶף בֵּית גִּימֶל", "טֵית כָּף לָמֶד"]],
+    "Psalms": [["מֵם נוּן סָמֶךְ עַיִן פֵּא צָדִי קוֹף", "רֵישׁ שִׁין תָּו"]],
+}
 
 
 def test_clean_hebrew_keeps_qere_drops_ketiv_and_markup() -> None:
@@ -219,3 +226,88 @@ async def test_client_sends_api_key_header_from_env(monkeypatch: pytest.MonkeyPa
         assert seen_headers == ["sfr_test_key"]
     finally:
         await sefaria.sefaria_client_close(client)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Shmuel", BookAnswer("Samuel")),
+        ("II Kings 4", BookAnswer("Kings", 2, 4)),
+        ("shmuel b 12", BookAnswer("Samuel", 2, 12)),
+        ("שמואל ב יב", BookAnswer("Samuel", 2, 12)),
+        ("תהלים כג", BookAnswer("Psalms", None, 23)),
+        ("Song of Songs 2", BookAnswer("Song of Songs", None, 2)),
+        ("שיר השירים", BookAnswer("Song of Songs")),
+        ("job", BookAnswer("Job")),
+        ("joel", BookAnswer("Joel")),
+        ("banana", None),
+        ("job or joel", None),
+    ],
+)
+def test_book_parse(text: str, expected: BookAnswer | None) -> None:
+    assert sefaria.book_parse(text) == expected
+
+
+def test_canonical_books_parse_and_map_to_sections() -> None:
+    assert len(sefaria.BOOK_ORDER) == 39
+    assert len(sefaria.BOOK_FAMILIES) == 36
+    for book in sefaria.BOOK_ORDER:
+        family = sefaria.book_family(book)
+        parsed = sefaria.book_parse(family)
+        assert parsed is not None
+        assert parsed.book == family
+        assert sefaria.book_section(book) == sefaria.book_section(family)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("parashat ki tisa", "Ki Tisa"),
+        ("פרשת לך־לך", "Lech Lecha"),
+        ("Behaalotcha", "Beha'alotcha"),
+        ("shoftim", "Shoftim"),
+        ("bo", "Bo"),
+        ("genesis", None),
+    ],
+)
+def test_parasha_parse(text: str, expected: str | None) -> None:
+    assert sefaria.parasha_parse(text) == expected
+
+
+def test_parshiot_partition_the_torah() -> None:
+    raw = {
+        book: [["א ב ג"] * 60 for _ in range(sefaria.CHAPTERS[book])]
+        for book in sefaria.TANAKH_SECTIONS["Torah"]
+    }
+    library = sefaria.library_index(raw)
+    units = sefaria.parasha_units(library)
+    assert len(units) == len(sefaria.PARSHIOT) == len(sefaria.PARASHA_ORDER) == 54
+    assert sum(len(v) for v in units.values()) == sum(len(v) for v in library.verses.values())
+    assert sefaria.parasha_book("Bereshit") == "Genesis"
+    assert sefaria.parasha_book("V'Zot HaBerachah") == "Deuteronomy"
+
+
+def test_uniqueness_ignores_plene_spelling_and_split_part() -> None:
+    library = sefaria.library_index(SAMPLE_RAW | {"Job": [["אלף בת גמל דלת"]]})
+    deck = sefaria.deck_build(library, "book")
+    first = library.verses["I Samuel"][0]
+    second = library.verses["II Samuel"][1]
+    assert not sefaria.deck_is_unique(deck, "Samuel", first)
+    assert sefaria.deck_is_unique(deck, "Samuel", second)
+
+
+def test_identical_english_gloss_is_rejected() -> None:
+    library = sefaria.library_index(SAMPLE_RAW, {"I Samuel": [["Same."]], "Psalms": [["Same!"]]})
+    deck = sefaria.deck_build(library, "book")
+    verse = library.verses["I Samuel"][0]
+    assert not sefaria.deck_is_unique(deck, "Samuel", verse)
+    assert sefaria.deck_texts(deck, verse).en == "Same."
+
+
+def test_review_miss_weighting_prefers_missed_units() -> None:
+    library = sefaria.library_index(SAMPLE_RAW)
+    deck = sefaria.deck_build(library, "book")
+    rng = random.Random(42)
+    for _ in range(20):
+        unit_name, _ = sefaria.deck_draw(deck, rng=rng, review=("Psalms",), review_rate=1.0)
+        assert unit_name == "Psalms"
