@@ -1,5 +1,6 @@
 """Offline tests for engine storage migrations, session eviction, RNG, and lifecycle auth."""
 
+import asyncio
 import dataclasses
 import random
 import uuid
@@ -285,3 +286,98 @@ def test_deck_review_miss_weighting_prefers_missed_units() -> None:
     for _ in range(20):
         unit_name, _ = engine.deck_draw(deck, rng=rng, review=("Psalms",), review_rate=1.0)
         assert unit_name == "Psalms"
+
+
+async def test_concurrent_terminal_actions_cannot_double_record(tmp_path: Path) -> None:
+    async def start(
+        ctx: GameContext,
+        *,
+        players: tuple[UUID, ...],
+        mode: str,
+        seed: str | None = None,
+    ) -> _DummyState:
+        return _DummyState(secret="hidden")
+
+    async def act(
+        ctx: GameContext,
+        state: _DummyState,
+        *,
+        player: UUID,
+        action: str,
+        payload: dict[str, Any],
+    ) -> tuple[_DummyState, ActionResult]:
+        await asyncio.sleep(0)
+        done_state = dataclasses.replace(state, done=True)
+        outcome = GameOutcome(player_id=player, won=True, score=1.0, turns=1, details={})
+        return done_state, ActionResult(finished=True, outcomes=(outcome,))
+
+    def public_view(ctx: GameContext, state: _DummyState, *, viewer: UUID) -> dict[str, Any]:
+        return {"done": state.done}
+
+    async def stats(storage: StorageHandle, *, player_id: UUID, mode: str) -> dict[str, Any]:
+        return {}
+
+    dummy_game = Game(
+        manifest=GameManifest(
+            id="dummy",
+            title="Dummy",
+            description="Test game",
+            modes=("default",),
+            languages=("en",),
+        ),
+        start=start,
+        act=act,
+        public_view=public_view,
+        stats=stats,
+    )
+
+    storage = engine.storage_open(tmp_path / "race.db")
+    client = sefaria.sefaria_client_create(
+        transport=httpx.MockTransport(lambda req: httpx.Response(404))
+    )
+    try:
+        player = uuid.uuid4()
+        await engine.storage_player_create(
+            storage, player_id=player, username="racer", password_hash="h"
+        )
+        registry = engine.registry_create(dummy_game)
+        store = engine.session_store_create()
+        ctx = GameContext(sefaria=client, storage=storage)
+        session, _ = await engine.game_session_start(
+            registry, store, ctx, game_id="dummy", players=(player,)
+        )
+
+        results = await asyncio.gather(
+            engine.game_session_act(
+                registry,
+                store,
+                ctx,
+                game_id="dummy",
+                session_id=session.id,
+                player=player,
+                action="finish",
+                payload={},
+            ),
+            engine.game_session_act(
+                registry,
+                store,
+                ctx,
+                game_id="dummy",
+                session_id=session.id,
+                player=player,
+                action="finish",
+                payload={},
+            ),
+            return_exceptions=True,
+        )
+        successes = [r for r in results if not isinstance(r, BaseException)]
+        errors = [r for r in results if isinstance(r, GameError)]
+        assert len(successes) == 1
+        assert len(errors) == 1
+        assert errors[0].status_code == 404
+        assert store.locks == {}
+        saved = await engine.storage_results_query(storage, player_id=player, game="dummy")
+        assert len(saved) == 1
+    finally:
+        await sefaria.sefaria_client_close(client)
+        engine.storage_close(storage)
