@@ -38,7 +38,7 @@ Strict acyclic layer boundaries enforced via `uv` workspace packages:
 packages/
 ├── sefaria/   # Async Sefaria client, lazy SQLite TTL cache, QPM rate limiter, license filter
 ├── engine/    # Game plugin contract, registry, bounded TTL session store, SQLite storage
-├── games/     # Self-contained game plugins (where_from, ...)
+├── games/     # Self-contained game plugins (where_from, hot_cold, ...)
 └── server/    # FastAPI transport, Argon2id auth, CLI entrypoint, zero-build ES module harness
 tests/         # Offline test suite (domain invariants, auth, caching, rate limiting, AST boundaries)
 ```
@@ -56,6 +56,15 @@ Given a single verse, name its book (all Tanakh) or its parasha (Torah only).
 - **Hints (`-0.2` each):** Section/Chumash → adjacent verse from the same unit → Rashi on the verse (fetched lazily and cached via Sefaria; skipped at no charge if unavailable).
 - **Scoring:** `1.0` point for the right book/parasha (minus `0.2` per hint, floored at `0`), plus `+0.5` chapter bonus in `book` mode (for split books, specify the part, e.g. `II Kings 4` or `שמואל ב יב`).
 - **Seeds & Review:** Supply an optional seed for a deterministic shared/daily puzzle; unseeded rounds revisit recent misses more frequently and track your top confusions per mode.
+
+### Hot-or-Cold Tanakh (`hot_cold`)
+
+Multi-turn scroll deduction: locate a verse on the canonical Tanakh or Torah timeline within 6 attempts.
+
+- **Modes:** `book` (36 canonical Tanakh book families across Torah, Nevi'im, and Ketuvim) and `parasha` (54 weekly Torah portions across the five books of the Chumash).
+- **Languages:** Hebrew (`he`) and English JPS 1985 (`en`), drawing only unique verses.
+- **Feedback:** Each guess plots on the canonical scroll and returns direction (`earlier` / `later` / `exact`), unit distance, division match (Torah/Nevi'im/Ketuvim or Chumash book), and a monotonic heat tier (`freezing` → `burning` → `exact`). Unrecognized or duplicate guesses are rejected without consuming an attempt.
+- **Scoring & Stats:** Fewer attempts earn higher scores (`1.0` down to `0.25`, plus `+0.5` for exact chapter in `book` mode). Tracks wins, score, average turns on wins, and guess-count distribution per mode. Supports deterministic `seed` rounds.
 
 ## Verification
 
