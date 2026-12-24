@@ -63,7 +63,7 @@ Multi-turn scroll deduction: locate a verse on the canonical Tanakh or Torah tim
 
 - **Modes:** `book` (36 canonical Tanakh book families across Torah, Nevi'im, and Ketuvim) and `parasha` (54 weekly Torah portions across the five books of the Chumash).
 - **Languages:** Hebrew (`he`) and English JPS 1985 (`en`), drawing only unique verses.
-- **Feedback:** Each guess plots on the canonical scroll and returns direction (`earlier` / `later` / `exact`), unit distance, division match (Torah/Nevi'im/Ketuvim or Chumash book), and a monotonic heat tier (`freezing` → `burning` → `exact`). Unrecognized or duplicate guesses are rejected without consuming an attempt.
+- **Feedback:** Each guess plots on the canonical scroll colored by a non-numeric heat tier (`freezing` → `burning` → `exact`) computed from unsigned scroll distance, plus a relative `warmer` / `colder` / `same distance` cue against your previous guess (never exposing numeric distance or direction). Unrecognized or duplicate guesses are rejected without consuming an attempt.
 - **Scoring & Stats:** Fewer attempts earn higher scores (`1.0` down to `0.25`, plus `+0.5` for exact chapter in `book` mode). Tracks wins, score, average turns on wins, and guess-count distribution per mode. Supports deterministic `seed` rounds.
 
 ## Verification

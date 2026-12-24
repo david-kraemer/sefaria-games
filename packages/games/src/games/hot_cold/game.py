@@ -1,8 +1,9 @@
 """Hot-or-Cold Tanakh (Scroll Deduction) game plugin conforming to the engine Game contract.
 
-Each guess reports exact unit distance and direction along the canonical 36-book Tanakh or
-54-parasha Torah scroll alongside division-match and heat-tier cues. Exact distance is
-intentional: deducing the target from distance rewards mental recall of canonical scroll order.
+Each guess evaluates unsigned distance on the canonical 36-book Tanakh or 54-parasha Torah
+scroll purely server-side, revealing only a non-numeric heat tier (``freezing`` through
+``burning`` / ``exact``) and relative ``warmer`` / ``colder`` / ``same`` trend against the
+previous guess so clues guide deduction without giving away the answer in one step.
 """
 
 import dataclasses
@@ -24,15 +25,16 @@ from engine import (
 from sefaria import Attribution, BilingualText, BookRef, Verse
 
 from .scroll import (
-    ScrollDirection,
     ScrollHeat,
     ScrollMode,
+    ScrollTrend,
     scroll_division,
     scroll_divisions_meta,
     scroll_feedback_text,
     scroll_heat,
     scroll_order,
     scroll_position,
+    scroll_trend,
 )
 
 __all__ = [
@@ -58,9 +60,7 @@ HOT_COLD_CHAPTER_BONUS = 0.5
 HOT_COLD_MANIFEST = GameManifest(
     id="hot_cold",
     title="Hot-or-Cold Tanakh",
-    description=(
-        "Locate a verse on the Tanakh or Torah scroll using directional hot-or-cold feedback."
-    ),
+    description="Locate a verse on the Tanakh or Torah scroll using hot-or-cold feedback.",
     modes=("book", "parasha"),
     languages=("he", "en"),
     supports_daily=True,
@@ -71,17 +71,20 @@ HOT_COLD_MANIFEST = GameManifest(
 
 @dataclasses.dataclass(frozen=True)
 class HotColdGuess:
-    """One plotted guess on the canonical scroll with directional and heat feedback."""
+    """One plotted guess on the canonical scroll.
+
+    ``distance`` is retained solely on server state to compute relative ``trend`` on subsequent
+    guesses and is never serialized into public views or events.
+    """
 
     unit: str
     index: int
     total_units: int
     position: float
     division: str
-    direction: ScrollDirection
     distance: int
-    same_division: bool
     heat: ScrollHeat
+    trend: ScrollTrend | None
     feedback: str
 
 
@@ -193,7 +196,7 @@ def hot_cold_public_view(
     *,
     viewer: UUID,
 ) -> dict[str, Any]:
-    """Project only what ``viewer`` may see; hidden target never leaks before resolution."""
+    """Project only what ``viewer`` may see; target and numeric distance never leak."""
     total_units = len(scroll_order(state.mode))
     attempts_used = len(state.guesses)
     view: dict[str, Any] = {
@@ -205,7 +208,7 @@ def hot_cold_public_view(
         "attempts_remaining": max(0, state.max_attempts - attempts_used),
         "total_units": total_units,
         "divisions": [dataclasses.asdict(div) for div in scroll_divisions_meta(state.mode)],
-        "guesses": [dataclasses.asdict(guess) for guess in state.guesses],
+        "guesses": [_guess_to_public_dict(guess) for guess in state.guesses],
         "attributions": [sefaria.attribution_to_dict(attr) for attr in state.attributions],
     }
     if state.resolution is not None:
@@ -284,23 +287,18 @@ def _apply_guess(
 
     guess_pos = scroll_position(state.mode, parsed.book)
     target_pos = scroll_position(state.mode, state.unit_name)
-    diff = target_pos.index - guess_pos.index
-    distance = abs(diff)
-    direction: ScrollDirection = "exact" if diff == 0 else ("later" if diff > 0 else "earlier")
+    distance = abs(target_pos.index - guess_pos.index)
     division = scroll_division(state.mode, parsed.book)
-    same_division = division == scroll_division(state.mode, state.unit_name)
     heat = scroll_heat(distance, guess_pos.total_units)
+    previous_distance = state.guesses[-1].distance if state.guesses else None
+    trend = scroll_trend(distance, previous_distance)
     chapter_bonus = (
-        direction == "exact"
-        and state.mode == "book"
-        and sefaria.book_chapter_matches(parsed, state.verse)
+        distance == 0 and state.mode == "book" and sefaria.book_chapter_matches(parsed, state.verse)
     )
     feedback = scroll_feedback_text(
         state.mode,
-        direction=direction,
-        distance=distance,
-        division=division,
-        same_division=same_division,
+        heat=heat,
+        trend=trend,
         chapter_bonus=chapter_bonus,
     )
     guess = HotColdGuess(
@@ -309,23 +307,20 @@ def _apply_guess(
         total_units=guess_pos.total_units,
         position=guess_pos.position,
         division=division,
-        direction=direction,
         distance=distance,
-        same_division=same_division,
         heat=heat,
+        trend=trend,
         feedback=feedback,
     )
     new_guesses = (*state.guesses, guess)
-    guess_event = {
+    guess_event: dict[str, Any] = {
         "type": "guess_recorded",
         "unit": guess.unit,
-        "direction": guess.direction,
-        "distance": guess.distance,
-        "same_division": guess.same_division,
         "heat": guess.heat,
+        "trend": guess.trend,
     }
 
-    if direction == "exact":
+    if distance == 0:
         return _resolve(
             state,
             guesses=new_guesses,
@@ -430,3 +425,17 @@ def _compute_score(*, won: bool, attempts: int, chapter_bonus: bool) -> float:
     base = max(0.2, 1.0 - 0.15 * max(0, attempts - 1))
     bonus = HOT_COLD_CHAPTER_BONUS if chapter_bonus else 0.0
     return round(base + bonus, 2)
+
+
+def _guess_to_public_dict(guess: HotColdGuess) -> dict[str, Any]:
+    """Serialize a guess for clients, strictly omitting internal numeric ``distance``."""
+    return {
+        "unit": guess.unit,
+        "index": guess.index,
+        "total_units": guess.total_units,
+        "position": guess.position,
+        "division": guess.division,
+        "heat": guess.heat,
+        "trend": guess.trend,
+        "feedback": guess.feedback,
+    }

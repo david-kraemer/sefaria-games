@@ -191,7 +191,10 @@ def test_http_gameplay_cross_player_isolation_and_record_deletion(tmp_path: Path
         )
         assert hc_step1.status_code == 200
         assert hc_step1.json()["finished"] is False
-        assert hc_step1.json()["view"]["guesses"][0]["direction"] == "earlier"
+        hc_guess1 = hc_step1.json()["view"]["guesses"][0]
+        assert hc_guess1["heat"] == "burning"
+        assert hc_guess1["trend"] is None
+        assert {"distance", "direction", "same_division"}.isdisjoint(hc_guess1)
 
         hc_step2 = alice.post(
             f"/api/games/hot_cold/sessions/{hc_id}/action",

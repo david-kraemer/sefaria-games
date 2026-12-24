@@ -1,4 +1,4 @@
-"""Canonical Tanakh/Torah scroll geometry, division mapping, heat tiers, and feedback."""
+"""Canonical Tanakh/Torah scroll geometry, division mapping, heat tiers, and relative trends."""
 
 import dataclasses
 import functools
@@ -7,22 +7,23 @@ from typing import Literal
 import sefaria
 
 __all__ = [
-    "ScrollDirection",
     "ScrollDivision",
     "ScrollHeat",
     "ScrollMode",
     "ScrollPosition",
+    "ScrollTrend",
     "scroll_division",
     "scroll_divisions_meta",
     "scroll_feedback_text",
     "scroll_heat",
     "scroll_order",
     "scroll_position",
+    "scroll_trend",
 ]
 
 type ScrollMode = Literal["book", "parasha"]
-type ScrollDirection = Literal["earlier", "later", "exact"]
 type ScrollHeat = Literal["exact", "burning", "hot", "warm", "cold", "freezing"]
+type ScrollTrend = Literal["warmer", "colder", "same"]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -92,7 +93,7 @@ def scroll_divisions_meta(mode: ScrollMode) -> tuple[ScrollDivision, ...]:
 
 
 def scroll_heat(distance: int, total_units: int) -> ScrollHeat:
-    """Map scroll distance to a monotonic heat tier from ``exact`` to ``freezing``."""
+    """Map unsigned scroll distance to a monotonic heat tier from ``exact`` to ``freezing``."""
     if distance <= 0:
         return "exact"
     ratio = distance / max(1, total_units - 1)
@@ -107,32 +108,59 @@ def scroll_heat(distance: int, total_units: int) -> ScrollHeat:
     return "freezing"
 
 
+def scroll_trend(distance: int, previous_distance: int | None) -> ScrollTrend | None:
+    """Compare unsigned distance against the previous guess without exposing numbers."""
+    if distance <= 0 or previous_distance is None:
+        return None
+    if distance < previous_distance:
+        return "warmer"
+    if distance > previous_distance:
+        return "colder"
+    return "same"
+
+
 def scroll_feedback_text(
     mode: ScrollMode,
     *,
-    direction: ScrollDirection,
-    distance: int,
-    division: str,
-    same_division: bool,
+    heat: ScrollHeat,
+    trend: ScrollTrend | None = None,
     chapter_bonus: bool = False,
 ) -> str:
-    """Format directional, distance, and division feedback without leaking the target."""
+    """Format non-numeric heat and warmer/colder feedback without leaking direction or distance."""
     if mode not in ("book", "parasha"):
         raise ValueError(f"Unsupported scroll mode: {mode!r}")
 
-    if direction == "exact":
+    if heat == "exact":
         if mode == "book":
             return "Exact book and chapter!" if chapter_bonus else "Exact book!"
         return "Exact parasha!"
 
-    if mode == "book":
-        unit_word = "book" if distance == 1 else "books"
-        div_kind = "division"
-    else:
-        unit_word = "parasha" if distance == 1 else "parshiot"
-        div_kind = "book"
+    label = _HEAT_LABELS[heat]
+    if trend is None:
+        return f"{label} — {_INITIAL_CUES[heat]}"
+    return f"{label} — {_TREND_CUES[trend]}"
 
-    base = f"{distance} {unit_word} {direction}"
-    if same_division:
-        return f"{base}, same {div_kind} — {division}"
-    return f"{base}, different {div_kind} (not {division})"
+
+_HEAT_LABELS: dict[ScrollHeat, str] = {
+    "exact": "Exact",
+    "burning": "Burning",
+    "hot": "Hot",
+    "warm": "Warm",
+    "cold": "Cold",
+    "freezing": "Freezing",
+}
+
+_INITIAL_CUES: dict[ScrollHeat, str] = {
+    "exact": "exact",
+    "burning": "very close",
+    "hot": "close",
+    "warm": "in the neighborhood",
+    "cold": "far away",
+    "freezing": "very far",
+}
+
+_TREND_CUES: dict[ScrollTrend, str] = {
+    "warmer": "warmer",
+    "colder": "colder",
+    "same": "same distance",
+}

@@ -28,8 +28,10 @@ RAW_PARASHA = {
     ],
 }
 
+LEAKED_GUESS_KEYS = {"distance", "direction", "same_division"}
 
-def test_scroll_positions_divisions_heat_and_mode_validation() -> None:
+
+def test_scroll_positions_divisions_heat_trend_and_mode_validation() -> None:
     # Book mode spans all 36 canonical book families from Genesis (0.0) to Chronicles (1.0).
     start = hc_scroll.scroll_position("book", "Genesis")
     end = hc_scroll.scroll_position("book", "Chronicles")
@@ -69,6 +71,13 @@ def test_scroll_positions_divisions_heat_and_mode_validation() -> None:
         assert ranks == sorted(ranks)
         assert set(tiers) == set(heat_rank)
 
+    # Trend compares unsigned distances without revealing numbers.
+    assert hc_scroll.scroll_trend(5, None) is None
+    assert hc_scroll.scroll_trend(0, 5) is None
+    assert hc_scroll.scroll_trend(2, 5) == "warmer"
+    assert hc_scroll.scroll_trend(8, 5) == "colder"
+    assert hc_scroll.scroll_trend(5, 5) == "same"
+
     # Unknown scroll mode fails fast instead of silently falling back to "book".
     bad_mode: Any = "talmud"
     with pytest.raises(ValueError, match="Unsupported scroll mode"):
@@ -76,16 +85,10 @@ def test_scroll_positions_divisions_heat_and_mode_validation() -> None:
     with pytest.raises(ValueError, match="Unsupported scroll mode"):
         hc_scroll.scroll_division(bad_mode, "Genesis")
     with pytest.raises(ValueError, match="Unsupported scroll mode"):
-        hc_scroll.scroll_feedback_text(
-            bad_mode,
-            direction="later",
-            distance=1,
-            division="Torah",
-            same_division=True,
-        )
+        hc_scroll.scroll_feedback_text(bad_mode, heat="warm")
 
 
-async def test_multi_turn_convergence_chapter_bonus_secrecy_and_validation(
+async def test_multi_turn_heat_trend_secrecy_chapter_bonus_and_validation(
     tmp_path: Path,
 ) -> None:
     library = sefaria.library_index({"I Samuel": [["טֵית יוֹד כָּף לָמֶד", "מֵם נוּן סָמֶךְ עַיִן"]]})
@@ -139,7 +142,7 @@ async def test_multi_turn_convergence_chapter_bonus_secrecy_and_validation(
             == 0
         )
 
-        # Guess 1: Genesis (idx 0) vs target Samuel (idx 7) -> 7 books later, different division.
+        # Guess 1: Genesis (idx 0) vs target Samuel (idx 7) -> warm, no trend yet, no numeric leak.
         res1, view = await engine.game_session_act(
             registry,
             store,
@@ -155,12 +158,13 @@ async def test_multi_turn_convergence_chapter_bonus_secrecy_and_validation(
         assert view["attempts_remaining"] == games.HOT_COLD_MAX_ATTEMPTS - 1
         g1 = view["guesses"][0]
         assert g1["unit"] == "Genesis"
-        assert g1["direction"] == "later"
-        assert g1["distance"] == 7
-        assert g1["same_division"] is False
         assert g1["heat"] == "warm"
-        assert "7 books later" in g1["feedback"]
-        assert "Nevi'im" not in g1["feedback"]  # never leaks target division when different
+        assert g1["trend"] is None
+        assert g1["feedback"] == "Warm — in the neighborhood"
+        assert LEAKED_GUESS_KEYS.isdisjoint(g1)
+        assert LEAKED_GUESS_KEYS.isdisjoint(res1.events[0])
+        assert not any(ch.isdigit() for ch in g1["feedback"])
+        assert "Nevi'im" not in g1["feedback"]
 
         # Duplicate guess (via Hebrew alias) raises 422 without consuming an attempt.
         with pytest.raises(GameError) as dup_err:
@@ -187,7 +191,7 @@ async def test_multi_turn_convergence_chapter_bonus_secrecy_and_validation(
             == 1
         )
 
-        # Guess 2: Judges (idx 6) vs target Samuel (idx 7) -> singular "1 book later".
+        # Guess 2: Judges (idx 6, dist 1 from Samuel idx 7) -> burning + warmer.
         res2, view = await engine.game_session_act(
             registry,
             store,
@@ -200,14 +204,49 @@ async def test_multi_turn_convergence_chapter_bonus_secrecy_and_validation(
         )
         assert not res2.finished
         g2 = view["guesses"][1]
-        assert g2["direction"] == "later"
-        assert g2["distance"] == 1
-        assert g2["same_division"] is True
         assert g2["heat"] == "burning"
-        assert g2["feedback"] == "1 book later, same division — Nevi'im"
+        assert g2["trend"] == "warmer"
+        assert g2["feedback"] == "Burning — warmer"
+        assert LEAKED_GUESS_KEYS.isdisjoint(g2)
+        assert LEAKED_GUESS_KEYS.isdisjoint(res2.events[0])
 
-        # Guess 3: Exact split book + chapter wins with chapter bonus and emits both events.
-        res3, final_view = await engine.game_session_act(
+        # Guess 3: Kings (idx 8, dist 1 from Samuel idx 7) -> burning + same distance.
+        res3, view = await engine.game_session_act(
+            registry,
+            store,
+            ctx,
+            game_id="hot_cold",
+            session_id=session.id,
+            player=player,
+            action="guess",
+            payload={"answer": "Kings"},
+        )
+        assert not res3.finished
+        g3 = view["guesses"][2]
+        assert g3["heat"] == "burning"
+        assert g3["trend"] == "same"
+        assert g3["feedback"] == "Burning — same distance"
+
+        # Guess 4: Psalms (idx 24, dist 17 from Samuel idx 7) -> cold + colder.
+        res4, view = await engine.game_session_act(
+            registry,
+            store,
+            ctx,
+            game_id="hot_cold",
+            session_id=session.id,
+            player=player,
+            action="guess",
+            payload={"answer": "Psalms"},
+        )
+        assert not res4.finished
+        g4 = view["guesses"][3]
+        assert g4["heat"] == "cold"
+        assert g4["trend"] == "colder"
+        assert g4["feedback"] == "Cold — colder"
+        assert LEAKED_GUESS_KEYS.isdisjoint(g4)
+
+        # Guess 5: Exact split book + chapter wins with chapter bonus and emits both events.
+        res5, final_view = await engine.game_session_act(
             registry,
             store,
             ctx,
@@ -217,13 +256,19 @@ async def test_multi_turn_convergence_chapter_bonus_secrecy_and_validation(
             action="guess",
             payload={"answer": "I Samuel 1"},
         )
-        assert res3.finished
-        assert [e["type"] for e in res3.events] == ["guess_recorded", "resolved"]
+        assert res5.finished
+        assert [e["type"] for e in res5.events] == ["guess_recorded", "resolved"]
+        assert LEAKED_GUESS_KEYS.isdisjoint(res5.events[0])
+        g5 = final_view["guesses"][4]
+        assert g5["heat"] == "exact"
+        assert g5["trend"] is None
+        assert g5["feedback"] == "Exact book and chapter!"
+        assert LEAKED_GUESS_KEYS.isdisjoint(g5)
         resolution = final_view["resolution"]
         assert resolution["won"] is True
         assert resolution["chapter_bonus"] is True
-        assert resolution["attempts"] == 3
-        assert resolution["score"] == pytest.approx(0.7 + games.HOT_COLD_CHAPTER_BONUS)
+        assert resolution["attempts"] == 5
+        assert resolution["score"] == pytest.approx(0.4 + games.HOT_COLD_CHAPTER_BONUS)
         assert resolution["unit"] == "Samuel"
         assert resolution["index"] == 7
         assert resolution["division"] == "Nevi'im"
@@ -276,11 +321,11 @@ async def test_exhausting_attempts_losses_give_up_and_stats(tmp_path: Path) -> N
                 assert view["resolution"]["score"] == 0.0
                 assert view["resolution"]["unit"] == "Psalms"
 
-        # Round 2: Win in 1 guess (score 1.0).
+        # Round 2: Win in 1 guess (score 1.0, exact book feedback).
         s2, _ = await engine.game_session_start(
             registry, store, ctx, game_id="hot_cold", players=(player,), mode="book"
         )
-        res2, _ = await engine.game_session_act(
+        res2, view2 = await engine.game_session_act(
             registry,
             store,
             ctx,
@@ -291,6 +336,7 @@ async def test_exhausting_attempts_losses_give_up_and_stats(tmp_path: Path) -> N
             payload={"answer": "Tehillim"},
         )
         assert res2.finished
+        assert view2["guesses"][0]["feedback"] == "Exact book!"
 
         # Round 3: Win on 6th attempt (score 0.25).
         s3, _ = await engine.game_session_start(
@@ -432,7 +478,7 @@ async def test_parasha_mode_and_seeded_determinism(tmp_path: Path) -> None:
         assert s1.verse == s2.verse
         assert s1.unit_name == s2.unit_name
 
-        # Exercise parasha-mode feedback when target is Noach (index 1, Genesis).
+        # Exercise parasha-mode heat + trend when target is Noach (index 1, Genesis).
         noach_lib = sefaria.library_index(
             {"Genesis": [[], [], [], [], [], [""] * 8 + ["דָּלֶת הֵא וָו זַיִן"]]}
         )
@@ -440,28 +486,25 @@ async def test_parasha_mode_and_seeded_determinism(tmp_path: Path) -> None:
         state = await games.hot_cold_start(noach_ctx, players=(p1,), mode="parasha")
         assert state.unit_name == "Noach"
 
-        # Guess Lech Lecha (index 2, Genesis) -> singular "1 parasha earlier, same book — Genesis".
+        # Guess Lech Lecha (index 2, dist 1) -> burning, initial cue (no trend).
         state, res = await games.hot_cold_act(
             noach_ctx, state, player=p1, action="guess", payload={"answer": "Lech Lecha"}
         )
         assert not res.finished
         g1 = state.guesses[0]
-        assert g1.direction == "earlier"
-        assert g1.distance == 1
-        assert g1.same_division is True
         assert g1.heat == "burning"
-        assert g1.feedback == "1 parasha earlier, same book — Genesis"
+        assert g1.trend is None
+        assert g1.feedback == "Burning — very close"
 
-        # Guess Shemot (index 12, Exodus) -> 11 parshiot earlier, different book (not Exodus).
+        # Guess Shemot (index 12, dist 11) -> warm, colder than Lech Lecha.
         state, res = await games.hot_cold_act(
             noach_ctx, state, player=p1, action="guess", payload={"answer": "Shemot"}
         )
         assert not res.finished
         g2 = state.guesses[1]
-        assert g2.direction == "earlier"
-        assert g2.distance == 11
-        assert g2.same_division is False
-        assert g2.feedback == "11 parshiot earlier, different book (not Exodus)"
+        assert g2.heat == "warm"
+        assert g2.trend == "colder"
+        assert g2.feedback == "Warm — colder"
 
         # Solve with Hebrew parasha name.
         state, res = await games.hot_cold_act(
@@ -469,6 +512,8 @@ async def test_parasha_mode_and_seeded_determinism(tmp_path: Path) -> None:
         )
         assert res.finished
         view = games.hot_cold_public_view(noach_ctx, state, viewer=p1)
+        assert view["guesses"][2]["feedback"] == "Exact parasha!"
+        assert LEAKED_GUESS_KEYS.isdisjoint(view["guesses"][2])
         assert view["resolution"]["won"] is True
         assert view["resolution"]["parasha"] == "Noach"
         assert view["resolution"]["chapter_bonus"] is False

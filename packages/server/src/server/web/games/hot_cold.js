@@ -12,12 +12,6 @@ const HEAT_COLORS = {
   exact: "#16a34a",
 };
 
-const DIR_LABELS = {
-  earlier: "← earlier",
-  later: "→ later",
-  exact: "✓ exact",
-};
-
 export function mount(container, ctx) {
   container.innerHTML = `
     <style>
@@ -51,7 +45,7 @@ export function mount(container, ctx) {
     <p id="hc-result" role="status"></p>
     <table id="hc-table" class="hc-table" hidden>
       <thead>
-        <tr><th>#</th><th>Guess</th><th>Direction</th><th>Distance</th><th>Heat</th><th>Feedback</th></tr>
+        <tr><th>#</th><th>Guess</th><th>Heat</th><th>Feedback</th></tr>
       </thead>
       <tbody id="hc-history"></tbody>
     </table>
@@ -117,7 +111,7 @@ export function mount(container, ctx) {
       pin.style.left = `${(g.position * 100).toFixed(2)}%`;
       pin.style.background = HEAT_COLORS[g.heat] || "#666";
       pin.textContent = String(i + 1);
-      pin.title = `#${i + 1} ${g.unit}: ${g.feedback} (${g.heat})`;
+      pin.title = `#${i + 1} ${g.unit} (${g.feedback})`;
       pins.append(pin);
     }
 
@@ -162,15 +156,13 @@ export function mount(container, ctx) {
         const cells = [
           String(idx + 1),
           g.unit,
-          DIR_LABELS[g.direction] || g.direction,
-          g.distance === 0 ? "0" : String(g.distance),
           g.heat,
           g.feedback,
         ];
         for (let c = 0; c < cells.length; c++) {
           const td = document.createElement("td");
           td.textContent = cells[c];
-          if (c === 4) {
+          if (c === 2) {
             td.className = "hc-heat";
             td.style.color = HEAT_COLORS[g.heat] || "inherit";
           }
