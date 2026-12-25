@@ -29,12 +29,15 @@ from .scroll import (
     ScrollMode,
     ScrollTrend,
     scroll_division,
+    scroll_division_label,
     scroll_divisions_meta,
-    scroll_feedback_text,
+    scroll_feedback_bilingual,
     scroll_heat,
+    scroll_heat_label,
     scroll_order,
     scroll_position,
     scroll_trend,
+    scroll_unit_label,
 )
 
 __all__ = [
@@ -78,14 +81,17 @@ class HotColdGuess:
     """
 
     unit: str
+    unit_label: BilingualText
     index: int
     total_units: int
     position: float
     division: str
     distance: int
     heat: ScrollHeat
+    heat_label: BilingualText
     trend: ScrollTrend | None
     feedback: str
+    feedback_bilingual: BilingualText
 
 
 @dataclasses.dataclass(frozen=True)
@@ -214,6 +220,7 @@ def hot_cold_public_view(
     if state.resolution is not None:
         res = state.resolution
         target_pos = scroll_position(state.mode, state.unit_name)
+        target_div = scroll_division(state.mode, state.unit_name)
         view["resolution"] = {
             "won": res.won,
             "chapter_bonus": res.chapter_bonus,
@@ -221,11 +228,16 @@ def hot_cold_public_view(
             "attempts": res.attempts,
             "gave_up": res.gave_up,
             "unit": state.unit_name,
+            "unit_label": dataclasses.asdict(scroll_unit_label(state.mode, state.unit_name)),
             "index": target_pos.index,
             "total_units": target_pos.total_units,
             "position": target_pos.position,
-            "division": scroll_division(state.mode, state.unit_name),
+            "division": target_div,
+            "division_label": dataclasses.asdict(scroll_division_label(state.mode, target_div)),
             "ref": state.verse.ref,
+            "ref_he": (
+                f"{sefaria.book_he(state.verse.book)} {state.verse.chapter}:{state.verse.number}"
+            ),
             "parasha": state.unit_name if state.mode == "parasha" else None,
             "url": sefaria.sefaria_ref_url(
                 state.verse.book,
@@ -295,7 +307,7 @@ def _apply_guess(
     chapter_bonus = (
         distance == 0 and state.mode == "book" and sefaria.book_chapter_matches(parsed, state.verse)
     )
-    feedback = scroll_feedback_text(
+    feedback_bilingual = scroll_feedback_bilingual(
         state.mode,
         heat=heat,
         trend=trend,
@@ -303,14 +315,17 @@ def _apply_guess(
     )
     guess = HotColdGuess(
         unit=parsed.book,
+        unit_label=scroll_unit_label(state.mode, parsed.book),
         index=guess_pos.index,
         total_units=guess_pos.total_units,
         position=guess_pos.position,
         division=division,
         distance=distance,
         heat=heat,
+        heat_label=scroll_heat_label(heat),
         trend=trend,
-        feedback=feedback,
+        feedback=feedback_bilingual.en or "",
+        feedback_bilingual=feedback_bilingual,
     )
     new_guesses = (*state.guesses, guess)
     guess_event: dict[str, Any] = {
@@ -431,11 +446,14 @@ def _guess_to_public_dict(guess: HotColdGuess) -> dict[str, Any]:
     """Serialize a guess for clients, strictly omitting internal numeric ``distance``."""
     return {
         "unit": guess.unit,
+        "unit_label": dataclasses.asdict(guess.unit_label),
         "index": guess.index,
         "total_units": guess.total_units,
         "position": guess.position,
         "division": guess.division,
         "heat": guess.heat,
+        "heat_label": dataclasses.asdict(guess.heat_label),
         "trend": guess.trend,
         "feedback": guess.feedback,
+        "feedback_bilingual": dataclasses.asdict(guess.feedback_bilingual),
     }

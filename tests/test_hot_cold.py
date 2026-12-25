@@ -44,10 +44,11 @@ def test_scroll_positions_divisions_heat_trend_and_mode_validation() -> None:
     assert p_start.index == 0 and p_start.total_units == 54 and p_start.position == 0.0
     assert p_end.index == 53 and p_end.total_units == 54 and p_end.position == 1.0
 
-    # Divisions are frozen records partitioning the full scroll contiguously.
+    # Divisions are frozen records partitioning the full scroll contiguously with bilingual labels.
     book_divs = hc_scroll.scroll_divisions_meta("book")
     assert all(isinstance(d, hc_scroll.ScrollDivision) for d in book_divs)
     assert [d.name for d in book_divs] == ["Torah", "Nevi'im", "Ketuvim"]
+    assert [d.label.he for d in book_divs] == ["תורה", "נביאים", "כתובים"]
     assert sum(d.count for d in book_divs) == 36
     with pytest.raises(dataclasses.FrozenInstanceError):
         bad_div: Any = book_divs[0]
@@ -61,6 +62,7 @@ def test_scroll_positions_divisions_heat_trend_and_mode_validation() -> None:
         "Numbers",
         "Deuteronomy",
     ]
+    assert [d.label.he for d in parasha_divs] == ["בראשית", "שמות", "ויקרא", "במדבר", "דברים"]
     assert sum(d.count for d in parasha_divs) == 54
 
     # Heat tiers are monotonic with distance and cover every tier.
@@ -158,9 +160,15 @@ async def test_multi_turn_heat_trend_secrecy_chapter_bonus_and_validation(
         assert view["attempts_remaining"] == games.HOT_COLD_MAX_ATTEMPTS - 1
         g1 = view["guesses"][0]
         assert g1["unit"] == "Genesis"
+        assert g1["unit_label"] == {"he": "בראשית", "en": "Genesis"}
         assert g1["heat"] == "warm"
+        assert g1["heat_label"] == {"he": "חמים", "en": "Warm"}
         assert g1["trend"] is None
         assert g1["feedback"] == "Warm — in the neighborhood"
+        assert g1["feedback_bilingual"] == {
+            "he": "חמים — באזור",
+            "en": "Warm — in the neighborhood",
+        }
         assert LEAKED_GUESS_KEYS.isdisjoint(g1)
         assert LEAKED_GUESS_KEYS.isdisjoint(res1.events[0])
         assert not any(ch.isdigit() for ch in g1["feedback"])
@@ -205,8 +213,10 @@ async def test_multi_turn_heat_trend_secrecy_chapter_bonus_and_validation(
         assert not res2.finished
         g2 = view["guesses"][1]
         assert g2["heat"] == "burning"
+        assert g2["heat_label"] == {"he": "לוהט", "en": "Burning"}
         assert g2["trend"] == "warmer"
         assert g2["feedback"] == "Burning — warmer"
+        assert g2["feedback_bilingual"] == {"he": "לוהט — חם יותר", "en": "Burning — warmer"}
         assert LEAKED_GUESS_KEYS.isdisjoint(g2)
         assert LEAKED_GUESS_KEYS.isdisjoint(res2.events[0])
 
@@ -226,6 +236,7 @@ async def test_multi_turn_heat_trend_secrecy_chapter_bonus_and_validation(
         assert g3["heat"] == "burning"
         assert g3["trend"] == "same"
         assert g3["feedback"] == "Burning — same distance"
+        assert g3["feedback_bilingual"]["he"] == "לוהט — אותו מרחק"
 
         # Guess 4: Psalms (idx 24, dist 17 from Samuel idx 7) -> cold + colder.
         res4, view = await engine.game_session_act(
@@ -243,6 +254,7 @@ async def test_multi_turn_heat_trend_secrecy_chapter_bonus_and_validation(
         assert g4["heat"] == "cold"
         assert g4["trend"] == "colder"
         assert g4["feedback"] == "Cold — colder"
+        assert g4["feedback_bilingual"]["he"] == "קר — קר יותר"
         assert LEAKED_GUESS_KEYS.isdisjoint(g4)
 
         # Guess 5: Exact split book + chapter wins with chapter bonus and emits both events.
@@ -261,8 +273,10 @@ async def test_multi_turn_heat_trend_secrecy_chapter_bonus_and_validation(
         assert LEAKED_GUESS_KEYS.isdisjoint(res5.events[0])
         g5 = final_view["guesses"][4]
         assert g5["heat"] == "exact"
+        assert g5["heat_label"] == {"he": "מדויק", "en": "Exact"}
         assert g5["trend"] is None
         assert g5["feedback"] == "Exact book and chapter!"
+        assert g5["feedback_bilingual"]["he"] == "ספר ופרק מדויקים!"
         assert LEAKED_GUESS_KEYS.isdisjoint(g5)
         resolution = final_view["resolution"]
         assert resolution["won"] is True
@@ -270,9 +284,12 @@ async def test_multi_turn_heat_trend_secrecy_chapter_bonus_and_validation(
         assert resolution["attempts"] == 5
         assert resolution["score"] == pytest.approx(0.4 + games.HOT_COLD_CHAPTER_BONUS)
         assert resolution["unit"] == "Samuel"
+        assert resolution["unit_label"] == {"he": "שמואל", "en": "Samuel"}
         assert resolution["index"] == 7
         assert resolution["division"] == "Nevi'im"
+        assert resolution["division_label"] == {"he": "נביאים", "en": "Nevi'im"}
         assert resolution["ref"].startswith("I Samuel 1:")
+        assert resolution["ref_he"].startswith("שמואל א 1:")
         assert resolution["url"].startswith("https://www.sefaria.org/I_Samuel.1.")
     finally:
         await sefaria.sefaria_client_close(client)
@@ -513,9 +530,14 @@ async def test_parasha_mode_and_seeded_determinism(tmp_path: Path) -> None:
         assert res.finished
         view = games.hot_cold_public_view(noach_ctx, state, viewer=p1)
         assert view["guesses"][2]["feedback"] == "Exact parasha!"
+        assert view["guesses"][2]["feedback_bilingual"]["he"] == "פרשה מדויקת!"
+        assert view["guesses"][2]["unit_label"] == {"he": "נח", "en": "Noach"}
         assert LEAKED_GUESS_KEYS.isdisjoint(view["guesses"][2])
         assert view["resolution"]["won"] is True
         assert view["resolution"]["parasha"] == "Noach"
+        assert view["resolution"]["unit_label"] == {"he": "נח", "en": "Noach"}
+        assert view["resolution"]["division_label"] == {"he": "בראשית", "en": "Genesis"}
+        assert view["resolution"]["ref_he"] == "בראשית 6:9"
         assert view["resolution"]["chapter_bonus"] is False
     finally:
         await sefaria.sefaria_client_close(client)

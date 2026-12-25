@@ -5,6 +5,7 @@ import functools
 from typing import Literal
 
 import sefaria
+from sefaria import BilingualText
 
 __all__ = [
     "ScrollDivision",
@@ -13,12 +14,16 @@ __all__ = [
     "ScrollPosition",
     "ScrollTrend",
     "scroll_division",
+    "scroll_division_label",
     "scroll_divisions_meta",
+    "scroll_feedback_bilingual",
     "scroll_feedback_text",
     "scroll_heat",
+    "scroll_heat_label",
     "scroll_order",
     "scroll_position",
     "scroll_trend",
+    "scroll_unit_label",
 ]
 
 type ScrollMode = Literal["book", "parasha"]
@@ -37,9 +42,10 @@ class ScrollPosition:
 
 @dataclasses.dataclass(frozen=True)
 class ScrollDivision:
-    """Contiguous canonical division span on the scroll."""
+    """Contiguous canonical division span on the scroll with bilingual display labels."""
 
     name: str
+    label: BilingualText
     start: int
     end: int
     count: int
@@ -63,6 +69,24 @@ def scroll_division(mode: ScrollMode, unit: str) -> str:
     raise ValueError(f"Unsupported scroll mode: {mode!r}")
 
 
+def scroll_division_label(mode: ScrollMode, division: str) -> BilingualText:
+    """Return bilingual Hebrew/English display labels for a canonical division."""
+    if mode == "parasha":
+        return BilingualText(he=sefaria.book_he(division), en=division)
+    if mode == "book":
+        return BilingualText(he=sefaria.section_he(division), en=division)
+    raise ValueError(f"Unsupported scroll mode: {mode!r}")
+
+
+def scroll_unit_label(mode: ScrollMode, unit: str) -> BilingualText:
+    """Return bilingual Hebrew/English display labels for a canonical scroll unit."""
+    if mode == "parasha":
+        return BilingualText(he=sefaria.parasha_he(unit), en=unit)
+    if mode == "book":
+        return BilingualText(he=sefaria.book_he(unit), en=unit)
+    raise ValueError(f"Unsupported scroll mode: {mode!r}")
+
+
 def scroll_position(mode: ScrollMode, unit: str) -> ScrollPosition:
     """Locate ``unit`` on the canonical scroll for ``mode``."""
     order = scroll_order(mode)
@@ -83,12 +107,21 @@ def scroll_divisions_meta(mode: ScrollMode) -> tuple[ScrollDivision, ...]:
             prev = divisions[-1]
             divisions[-1] = ScrollDivision(
                 name=prev.name,
+                label=prev.label,
                 start=prev.start,
                 end=idx,
                 count=prev.count + 1,
             )
         else:
-            divisions.append(ScrollDivision(name=name, start=idx, end=idx, count=1))
+            divisions.append(
+                ScrollDivision(
+                    name=name,
+                    label=scroll_division_label(mode, name),
+                    start=idx,
+                    end=idx,
+                    count=1,
+                )
+            )
     return tuple(divisions)
 
 
@@ -108,6 +141,11 @@ def scroll_heat(distance: int, total_units: int) -> ScrollHeat:
     return "freezing"
 
 
+def scroll_heat_label(heat: ScrollHeat) -> BilingualText:
+    """Return bilingual Hebrew/English display labels for a heat tier."""
+    return _HEAT_LABELS[heat]
+
+
 def scroll_trend(distance: int, previous_distance: int | None) -> ScrollTrend | None:
     """Compare unsigned distance against the previous guess without exposing numbers."""
     if distance <= 0 or previous_distance is None:
@@ -119,6 +157,36 @@ def scroll_trend(distance: int, previous_distance: int | None) -> ScrollTrend | 
     return "same"
 
 
+def scroll_feedback_bilingual(
+    mode: ScrollMode,
+    *,
+    heat: ScrollHeat,
+    trend: ScrollTrend | None = None,
+    chapter_bonus: bool = False,
+) -> BilingualText:
+    """Format bilingual non-numeric heat and warmer/colder feedback without leaking distance."""
+    if mode not in ("book", "parasha"):
+        raise ValueError(f"Unsupported scroll mode: {mode!r}")
+
+    if heat == "exact":
+        if mode == "book":
+            if chapter_bonus:
+                return BilingualText(he="ספר ופרק מדויקים!", en="Exact book and chapter!")
+            return BilingualText(he="ספר מדויק!", en="Exact book!")
+        return BilingualText(he="פרשה מדויקת!", en="Exact parasha!")
+
+    label = scroll_heat_label(heat)
+    if trend is None:
+        return BilingualText(
+            he=f"{label.he} — {_INITIAL_CUES_HE[heat]}",
+            en=f"{label.en} — {_INITIAL_CUES_EN[heat]}",
+        )
+    return BilingualText(
+        he=f"{label.he} — {_TREND_CUES_HE[trend]}",
+        en=f"{label.en} — {_TREND_CUES_EN[trend]}",
+    )
+
+
 def scroll_feedback_text(
     mode: ScrollMode,
     *,
@@ -126,31 +194,28 @@ def scroll_feedback_text(
     trend: ScrollTrend | None = None,
     chapter_bonus: bool = False,
 ) -> str:
-    """Format non-numeric heat and warmer/colder feedback without leaking direction or distance."""
-    if mode not in ("book", "parasha"):
-        raise ValueError(f"Unsupported scroll mode: {mode!r}")
-
-    if heat == "exact":
-        if mode == "book":
-            return "Exact book and chapter!" if chapter_bonus else "Exact book!"
-        return "Exact parasha!"
-
-    label = _HEAT_LABELS[heat]
-    if trend is None:
-        return f"{label} — {_INITIAL_CUES[heat]}"
-    return f"{label} — {_TREND_CUES[trend]}"
+    """Format English non-numeric heat and warmer/colder feedback."""
+    return (
+        scroll_feedback_bilingual(
+            mode,
+            heat=heat,
+            trend=trend,
+            chapter_bonus=chapter_bonus,
+        ).en
+        or ""
+    )
 
 
-_HEAT_LABELS: dict[ScrollHeat, str] = {
-    "exact": "Exact",
-    "burning": "Burning",
-    "hot": "Hot",
-    "warm": "Warm",
-    "cold": "Cold",
-    "freezing": "Freezing",
+_HEAT_LABELS: dict[ScrollHeat, BilingualText] = {
+    "exact": BilingualText(he="מדויק", en="Exact"),
+    "burning": BilingualText(he="לוהט", en="Burning"),
+    "hot": BilingualText(he="חם", en="Hot"),
+    "warm": BilingualText(he="חמים", en="Warm"),
+    "cold": BilingualText(he="קר", en="Cold"),
+    "freezing": BilingualText(he="קפוא", en="Freezing"),
 }
 
-_INITIAL_CUES: dict[ScrollHeat, str] = {
+_INITIAL_CUES_EN: dict[ScrollHeat, str] = {
     "exact": "exact",
     "burning": "very close",
     "hot": "close",
@@ -159,8 +224,23 @@ _INITIAL_CUES: dict[ScrollHeat, str] = {
     "freezing": "very far",
 }
 
-_TREND_CUES: dict[ScrollTrend, str] = {
+_INITIAL_CUES_HE: dict[ScrollHeat, str] = {
+    "exact": "מדויק",
+    "burning": "קרוב מאוד",
+    "hot": "קרוב",
+    "warm": "באזור",
+    "cold": "רחוק",
+    "freezing": "רחוק מאוד",
+}
+
+_TREND_CUES_EN: dict[ScrollTrend, str] = {
     "warmer": "warmer",
     "colder": "colder",
     "same": "same distance",
+}
+
+_TREND_CUES_HE: dict[ScrollTrend, str] = {
+    "warmer": "חם יותר",
+    "colder": "קר יותר",
+    "same": "אותו מרחק",
 }
