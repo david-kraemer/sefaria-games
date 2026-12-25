@@ -10,6 +10,7 @@ import engine
 import sefaria
 from engine import (
     ActionResult,
+    Deck,
     Game,
     GameContext,
     GameError,
@@ -17,10 +18,7 @@ from engine import (
     GameOutcome,
     StorageHandle,
 )
-from sefaria import Attribution, Verse
-
-from .deck import BilingualText, deck_build, deck_draw, deck_neighbor, deck_texts
-from .parse import BookAnswer, book_chapter_matches, book_parse, book_section, parasha_parse
+from sefaria import Attribution, BilingualText, BookRef, Verse
 
 __all__ = [
     "WHERE_FROM_CHAPTER_BONUS",
@@ -115,7 +113,7 @@ async def where_from_start(
         raise GameError(f"Unsupported mode {mode!r}.", status_code=422)
 
     library = await engine.ctx_library(ctx)
-    deck = deck_build(library, mode)
+    deck = engine.deck_build(library, mode)
 
     if seed is not None:
         rng = engine.ctx_rng(seed, namespace=f"where_from:{mode}")
@@ -126,7 +124,7 @@ async def where_from_start(
         review = await _recent_miss_units(ctx.storage, player_id=players[0], mode=mode)
         review_rate = WHERE_FROM_REVIEW_RATE
 
-    unit_name, verse = deck_draw(deck, rng=rng, review=review, review_rate=review_rate)
+    unit_name, verse = engine.deck_draw(deck, rng=rng, review=review, review_rate=review_rate)
     attributions = tuple(
         attr
         for attr in (library.hebrew_attribution, library.english_attribution)
@@ -137,7 +135,7 @@ async def where_from_start(
         mode=mode,
         unit_name=unit_name,
         verse=verse,
-        verse_texts=deck_texts(deck, verse),
+        verse_texts=engine.deck_texts(deck, verse),
         attributions=attributions,
     )
 
@@ -249,18 +247,20 @@ async def _apply_hint(
         kind = pending.pop(0)
         if kind == "where":
             if state.mode == "book":
-                revealed = WhereFromHintCard(label="Section", note=book_section(state.verse.book))
+                revealed = WhereFromHintCard(
+                    label="Section", note=sefaria.book_section(state.verse.book)
+                )
             else:
                 revealed = WhereFromHintCard(label="Chumash", note=state.verse.book)
             break
         if kind == "neighbor":
             library = await engine.ctx_library(ctx)
-            deck = deck_build(library, state.mode)
-            neighbor = deck_neighbor(deck, state.unit_name, state.verse)
+            deck = engine.deck_build(library, state.mode)
+            neighbor = _neighbor_verse(deck, state.unit_name, state.verse)
             if neighbor is None:
                 continue
             label, other = neighbor
-            revealed = WhereFromHintCard(label=label, verse=deck_texts(deck, other))
+            revealed = WhereFromHintCard(label=label, verse=engine.deck_texts(deck, other))
             break
         if kind == "rashi":
             rashi = await sefaria.sefaria_rashi_fetch(ctx.sefaria, state.verse)
@@ -297,12 +297,12 @@ def _apply_guess(
         raise GameError("Please enter an answer.", status_code=422)
 
     if state.mode == "parasha":
-        parasha = parasha_parse(raw_answer)
+        parasha = sefaria.parasha_parse(raw_answer)
         if parasha is None:
             raise GameError("No parasha recognized. Try e.g. 'Noach'.", status_code=422)
-        return _resolve(state, parsed=BookAnswer(book=parasha), gave_up=False)
+        return _resolve(state, parsed=BookRef(book=parasha), gave_up=False)
 
-    parsed = book_parse(raw_answer)
+    parsed = sefaria.book_parse(raw_answer)
     if parsed is None:
         raise GameError(
             "No book recognized. Try e.g. 'Shmuel' or 'Isaiah 6'.",
@@ -314,7 +314,7 @@ def _apply_guess(
 def _resolve(
     state: WhereFromState,
     *,
-    parsed: BookAnswer | None,
+    parsed: BookRef | None,
     gave_up: bool,
 ) -> tuple[WhereFromState, ActionResult]:
     correct = parsed is not None and parsed.book == state.unit_name
@@ -322,7 +322,7 @@ def _resolve(
         correct
         and state.mode == "book"
         and parsed is not None
-        and book_chapter_matches(parsed, state.verse)
+        and sefaria.book_chapter_matches(parsed, state.verse)
     )
     score = 0.0
     if correct:
@@ -398,6 +398,17 @@ async def _recent_miss_units(
         if misses_seen >= 20:
             break
     return tuple(units)
+
+
+def _neighbor_verse(deck: Deck, unit_name: str, verse: Verse) -> tuple[str, Verse] | None:
+    """Return an adjacent verse from the same unit so the hint cannot mislead."""
+    verses = deck.units[unit_name]
+    if len(verses) < 2:
+        return None
+    idx = verses.index(verse)
+    if idx + 1 < len(verses):
+        return "The following verse", verses[idx + 1]
+    return "The preceding verse", verses[idx - 1]
 
 
 def _bilingual_to_dict(text: BilingualText) -> dict[str, str | None]:

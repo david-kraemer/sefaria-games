@@ -12,6 +12,7 @@ from .session import (
     session_create,
     session_delete,
     session_get,
+    session_lock,
     session_update,
 )
 from .storage import storage_result_record
@@ -89,28 +90,30 @@ async def game_session_act(
 ) -> tuple[ActionResult, dict[str, Any]]:
     """Apply a player action, persist outcomes when finished, and return the new view."""
     game = _require_game(registry, game_id)
-    session = _require_session(store, game_id=game_id, session_id=session_id, player=player)
-    new_state, result = await game.act(
-        ctx,
-        session.state,
-        player=player,
-        action=action,
-        payload=payload,
-    )
-    view = game.public_view(ctx, new_state, viewer=player)
-    if result.finished:
-        for outcome in result.outcomes:
-            await storage_result_record(
-                ctx.storage,
-                game=session.game_id,
-                mode=session.mode,
-                seed=session.seed,
-                outcome=outcome,
-            )
-        session_delete(store, session_id)
-    else:
-        session_update(store, session_id, state=new_state, finished=False)
-    return result, view
+    _require_session(store, game_id=game_id, session_id=session_id, player=player)
+    async with session_lock(store, session_id):
+        session = _require_session(store, game_id=game_id, session_id=session_id, player=player)
+        new_state, result = await game.act(
+            ctx,
+            session.state,
+            player=player,
+            action=action,
+            payload=payload,
+        )
+        view = game.public_view(ctx, new_state, viewer=player)
+        if result.finished:
+            for outcome in result.outcomes:
+                await storage_result_record(
+                    ctx.storage,
+                    game=session.game_id,
+                    mode=session.mode,
+                    seed=session.seed,
+                    outcome=outcome,
+                )
+            session_delete(store, session_id)
+        else:
+            session_update(store, session_id, state=new_state, finished=False)
+        return result, view
 
 
 def _require_game(registry: GameRegistry, game_id: str) -> Game[Any]:

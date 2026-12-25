@@ -1,4 +1,4 @@
-"""Offline tests for the sefaria package: text cleaning, caching, QPM limiting, and licensing."""
+"""Offline tests for the sefaria package: cleaning, catalog, parsing, cache, and QPM."""
 
 import asyncio
 from pathlib import Path
@@ -6,7 +6,7 @@ from pathlib import Path
 import httpx
 import pytest
 import sefaria
-from sefaria import Attribution, LicenseRejectedError, RateLimitError, Verse
+from sefaria import Attribution, BookRef, LicenseRejectedError, RateLimitError, Verse
 
 
 def test_clean_hebrew_keeps_qere_drops_ketiv_and_markup() -> None:
@@ -219,3 +219,80 @@ async def test_client_sends_api_key_header_from_env(monkeypatch: pytest.MonkeyPa
         assert seen_headers == ["sfr_test_key"]
     finally:
         await sefaria.sefaria_client_close(client)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Shmuel", BookRef("Samuel")),
+        ("II Kings 4", BookRef("Kings", 2, 4)),
+        ("shmuel b 12", BookRef("Samuel", 2, 12)),
+        ("שמואל ב יב", BookRef("Samuel", 2, 12)),
+        ("תהלים כג", BookRef("Psalms", None, 23)),
+        ("Song of Songs 2", BookRef("Song of Songs", None, 2)),
+        ("שיר השירים", BookRef("Song of Songs")),
+        ("job", BookRef("Job")),
+        ("joel", BookRef("Joel")),
+        ("banana", None),
+        ("job or joel", None),
+    ],
+)
+def test_book_parse(text: str, expected: BookRef | None) -> None:
+    assert sefaria.book_parse(text) == expected
+
+
+def test_canonical_books_parse_and_map_to_sections() -> None:
+    assert len(sefaria.BOOK_ORDER) == 39
+    assert len(sefaria.BOOK_FAMILIES) == 36
+    for book in sefaria.BOOK_ORDER:
+        family = sefaria.book_family(book)
+        parsed = sefaria.book_parse(family)
+        assert parsed is not None
+        assert parsed.book == family
+        assert sefaria.book_section(book) == sefaria.book_section(family)
+
+    # Non-canonical prefixed names must be rejected rather than silently stripped.
+    for invalid in ("I Genesis", "II Psalms", "Unknown"):
+        with pytest.raises(KeyError):
+            sefaria.book_section(invalid)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("parashat ki tisa", "Ki Tisa"),
+        ("פרשת לך־לך", "Lech Lecha"),
+        ("Behaalotcha", "Beha'alotcha"),
+        ("shoftim", "Shoftim"),
+        ("bo", "Bo"),
+        ("genesis", None),
+    ],
+)
+def test_parasha_parse(text: str, expected: str | None) -> None:
+    assert sefaria.parasha_parse(text) == expected
+
+
+def test_parshiot_partition_the_torah() -> None:
+    raw = {
+        book: [["א ב ג"] * 60 for _ in range(sefaria.CHAPTERS[book])]
+        for book in sefaria.TANAKH_SECTIONS["Torah"]
+    }
+    library = sefaria.library_index(raw)
+    units = sefaria.parasha_units(library)
+    assert len(units) == len(sefaria.PARSHIOT) == len(sefaria.PARASHA_ORDER) == 54
+    assert sum(len(v) for v in units.values()) == sum(len(v) for v in library.verses.values())
+    assert sefaria.parasha_book("Bereshit") == "Genesis"
+    assert sefaria.parasha_book("V'Zot HaBerachah") == "Deuteronomy"
+
+
+def test_hebrew_display_names_cover_all_sections_books_and_parshiot() -> None:
+    for section in sefaria.TANAKH_SECTIONS:
+        assert sefaria.section_he(section).strip()
+    for book in (*sefaria.BOOK_ORDER, *sefaria.BOOK_FAMILIES):
+        he = sefaria.book_he(book)
+        assert he.strip()
+        assert sefaria.book_parse(he) is not None
+    for parasha in sefaria.PARASHA_ORDER:
+        he = sefaria.parasha_he(parasha)
+        assert he.strip()
+        assert sefaria.parasha_parse(he) == parasha

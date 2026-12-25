@@ -94,7 +94,9 @@ def app_create(
         session_store if session_store is not None else engine.session_store_create()
     )
     resolved_registry = (
-        registry if registry is not None else engine.registry_create(games.where_from_game())
+        registry
+        if registry is not None
+        else engine.registry_create(games.where_from_game(), games.hot_cold_game())
     )
     resolved_auth = auth_config if auth_config is not None else auth_config_create()
     library_loader = None if library is not None else _make_lazy_library_loader(root_data)

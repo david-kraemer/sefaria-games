@@ -12,6 +12,7 @@ from typing import Any
 from .license import Attribution, attribution_from_dict
 
 __all__ = [
+    "BilingualText",
     "Library",
     "Verse",
     "library_index",
@@ -20,6 +21,14 @@ __all__ = [
     "text_clean_hebrew",
     "text_skeleton",
 ]
+
+
+@dataclasses.dataclass(frozen=True)
+class BilingualText:
+    """Immutable Hebrew and optional English verse rendering."""
+
+    he: str
+    en: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)

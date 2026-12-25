@@ -1,5 +1,6 @@
 """Bounded, TTL-evicted in-memory session store for active game sessions."""
 
+import asyncio
 import dataclasses
 import time
 import uuid
@@ -14,6 +15,7 @@ __all__ = [
     "session_delete",
     "session_evict",
     "session_get",
+    "session_lock",
     "session_store_create",
     "session_update",
 ]
@@ -44,6 +46,7 @@ class SessionStore:
     max_sessions: int
     ttl_seconds: float
     clock: ClockFn
+    locks: dict[str, asyncio.Lock] = dataclasses.field(default_factory=dict)
 
 
 def session_store_create(
@@ -62,6 +65,7 @@ def session_store_create(
         max_sessions=max_sessions,
         ttl_seconds=ttl_seconds,
         clock=time.monotonic if clock is None else clock,
+        locks={},
     )
 
 
@@ -75,11 +79,13 @@ def session_evict(store: SessionStore, *, now: float | None = None) -> int:
     ]
     for sid in expired:
         del store.sessions[sid]
+        store.locks.pop(sid, None)
 
     evicted = len(expired)
     while len(store.sessions) > store.max_sessions:
         oldest_key = next(iter(store.sessions))
         del store.sessions[oldest_key]
+        store.locks.pop(oldest_key, None)
         evicted += 1
     return evicted
 
@@ -100,6 +106,7 @@ def session_create(
     while len(store.sessions) >= store.max_sessions:
         oldest_key = next(iter(store.sessions))
         del store.sessions[oldest_key]
+        store.locks.pop(oldest_key, None)
     sid = uuid.uuid4().hex if session_id is None else session_id
     session = Session(
         id=sid,
@@ -129,10 +136,16 @@ def session_get(
         return None
     if now - session.updated_at >= store.ttl_seconds:
         del store.sessions[session_id]
+        store.locks.pop(session_id, None)
         return None
     if game_id is not None and session.game_id != game_id:
         return None
     return session
+
+
+def session_lock(store: SessionStore, session_id: str) -> asyncio.Lock:
+    """Return the per-session asyncio lock used to serialize concurrent actions."""
+    return store.locks.setdefault(session_id, asyncio.Lock())
 
 
 def session_update(
@@ -159,4 +172,5 @@ def session_update(
 
 def session_delete(store: SessionStore, session_id: str) -> Session | None:
     """Remove and return a session from the store."""
+    store.locks.pop(session_id, None)
     return store.sessions.pop(session_id, None)
