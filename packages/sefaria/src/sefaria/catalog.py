@@ -1,9 +1,10 @@
-"""Canonical Tanakh catalog and Sefaria URL helpers."""
+"""Canonical Tanakh catalog, Hebrew display names, and Sefaria URL helpers."""
 
 import re
 
 __all__ = [
     "BOOK_FAMILIES",
+    "BOOK_HE",
     "BOOK_ORDER",
     "CHAPTERS",
     "DEFAULT_ENGLISH_VERSION",
@@ -11,8 +12,11 @@ __all__ = [
     "SEFARIA_API_BASE",
     "SEFARIA_WEB_BASE",
     "TANAKH_SECTIONS",
+    "TANAKH_SECTIONS_HE",
     "book_family",
+    "book_he",
     "book_section",
+    "section_he",
     "sefaria_ref_url",
 ]
 
@@ -74,6 +78,58 @@ TANAKH_SECTIONS: dict[str, tuple[str, ...]] = {
     "Ketuvim": BOOK_ORDER[26:],
 }
 
+TANAKH_SECTIONS_HE: dict[str, str] = {
+    "Torah": "תורה",
+    "Nevi'im": "נביאים",
+    "Ketuvim": "כתובים",
+}
+
+BOOK_HE: dict[str, str] = {
+    "Genesis": "בראשית",
+    "Exodus": "שמות",
+    "Leviticus": "ויקרא",
+    "Numbers": "במדבר",
+    "Deuteronomy": "דברים",
+    "Joshua": "יהושע",
+    "Judges": "שופטים",
+    "Samuel": "שמואל",
+    "I Samuel": "שמואל א",
+    "II Samuel": "שמואל ב",
+    "Kings": "מלכים",
+    "I Kings": "מלכים א",
+    "II Kings": "מלכים ב",
+    "Isaiah": "ישעיהו",
+    "Jeremiah": "ירמיהו",
+    "Ezekiel": "יחזקאל",
+    "Hosea": "הושע",
+    "Joel": "יואל",
+    "Amos": "עמוס",
+    "Obadiah": "עובדיה",
+    "Jonah": "יונה",
+    "Micah": "מיכה",
+    "Nahum": "נחום",
+    "Habakkuk": "חבקוק",
+    "Zephaniah": "צפניה",
+    "Haggai": "חגי",
+    "Zechariah": "זכריה",
+    "Malachi": "מלאכי",
+    "Psalms": "תהלים",
+    "Proverbs": "משלי",
+    "Job": "איוב",
+    "Song of Songs": "שיר השירים",
+    "Ruth": "רות",
+    "Lamentations": "איכה",
+    "Ecclesiastes": "קהלת",
+    "Esther": "אסתר",
+    "Daniel": "דניאל",
+    "Ezra": "עזרא",
+    "Nehemiah": "נחמיה",
+    "Chronicles": "דברי הימים",
+    "I Chronicles": "דברי הימים א",
+    "II Chronicles": "דברי הימים ב",
+}
+"""Canonical Hebrew display names for all 39 Tanakh books and 3 split-book families."""
+
 
 def book_family(book: str) -> str:
     """Collapse ``I``/``II`` prefixes so split books share one family name."""
@@ -87,6 +143,16 @@ BOOK_FAMILIES: tuple[str, ...] = tuple(dict.fromkeys(book_family(book) for book 
 def book_section(book: str) -> str:
     """Return ``Torah``, ``Nevi'im``, or ``Ketuvim`` for a canonical book or family name."""
     return _BOOK_SECTIONS[book]
+
+
+def book_he(book: str) -> str:
+    """Return the canonical Hebrew display name for a Tanakh book or book family."""
+    return BOOK_HE[book]
+
+
+def section_he(section: str) -> str:
+    """Return the canonical Hebrew display name for a Tanakh section."""
+    return TANAKH_SECTIONS_HE[section]
 
 
 def sefaria_ref_url(book: str, chapter: int, verse: int) -> str:

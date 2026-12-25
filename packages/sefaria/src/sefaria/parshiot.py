@@ -9,6 +9,7 @@ __all__ = [
     "PARASHA_ORDER",
     "PARSHIOT",
     "parasha_book",
+    "parasha_he",
     "parasha_units",
 ]
 
@@ -85,6 +86,11 @@ def parasha_book(parasha: str) -> str:
     return _PARASHA_BOOKS[parasha]
 
 
+def parasha_he(parasha: str) -> str:
+    """Return the canonical Hebrew display name for ``parasha``."""
+    return _PARASHA_HE[parasha]
+
+
 def parasha_units(library: Library) -> dict[str, tuple[Verse, ...]]:
     """Partition Torah verses across the 54 weekly portions."""
     units: dict[str, tuple[Verse, ...]] = {}
@@ -103,3 +109,60 @@ def parasha_units(library: Library) -> dict[str, tuple[Verse, ...]]:
 
 
 _PARASHA_BOOKS: dict[str, str] = {name: book for name, book, *_ in PARSHIOT}
+
+_PARASHA_HE: dict[str, str] = {
+    "Bereshit": "בראשית",
+    "Noach": "נח",
+    "Lech Lecha": "לך לך",
+    "Vayera": "וירא",
+    "Chayei Sara": "חיי שרה",
+    "Toldot": "תולדות",
+    "Vayetzei": "ויצא",
+    "Vayishlach": "וישלח",
+    "Vayeshev": "וישב",
+    "Miketz": "מקץ",
+    "Vayigash": "ויגש",
+    "Vayechi": "ויחי",
+    "Shemot": "שמות",
+    "Vaera": "וארא",
+    "Bo": "בא",
+    "Beshalach": "בשלח",
+    "Yitro": "יתרו",
+    "Mishpatim": "משפטים",
+    "Terumah": "תרומה",
+    "Tetzaveh": "תצוה",
+    "Ki Tisa": "כי תשא",
+    "Vayakhel": "ויקהל",
+    "Pekudei": "פקודי",
+    "Vayikra": "ויקרא",
+    "Tzav": "צו",
+    "Shmini": "שמיני",
+    "Tazria": "תזריע",
+    "Metzora": "מצורע",
+    "Achrei Mot": "אחרי מות",
+    "Kedoshim": "קדושים",
+    "Emor": "אמור",
+    "Behar": "בהר",
+    "Bechukotai": "בחוקותי",
+    "Bamidbar": "במדבר",
+    "Nasso": "נשא",
+    "Beha'alotcha": "בהעלותך",
+    "Sh'lach": "שלח",
+    "Korach": "קרח",
+    "Chukat": "חקת",
+    "Balak": "בלק",
+    "Pinchas": "פינחס",
+    "Matot": "מטות",
+    "Masei": "מסעי",
+    "Devarim": "דברים",
+    "Vaetchanan": "ואתחנן",
+    "Eikev": "עקב",
+    "Re'eh": "ראה",
+    "Shoftim": "שופטים",
+    "Ki Teitzei": "כי תצא",
+    "Ki Tavo": "כי תבוא",
+    "Nitzavim": "נצבים",
+    "Vayeilech": "וילך",
+    "Ha'Azinu": "האזינו",
+    "V'Zot HaBerachah": "וזאת הברכה",
+}

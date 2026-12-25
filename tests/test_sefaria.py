@@ -283,3 +283,16 @@ def test_parshiot_partition_the_torah() -> None:
     assert sum(len(v) for v in units.values()) == sum(len(v) for v in library.verses.values())
     assert sefaria.parasha_book("Bereshit") == "Genesis"
     assert sefaria.parasha_book("V'Zot HaBerachah") == "Deuteronomy"
+
+
+def test_hebrew_display_names_cover_all_sections_books_and_parshiot() -> None:
+    for section in sefaria.TANAKH_SECTIONS:
+        assert sefaria.section_he(section).strip()
+    for book in (*sefaria.BOOK_ORDER, *sefaria.BOOK_FAMILIES):
+        he = sefaria.book_he(book)
+        assert he.strip()
+        assert sefaria.book_parse(he) is not None
+    for parasha in sefaria.PARASHA_ORDER:
+        he = sefaria.parasha_he(parasha)
+        assert he.strip()
+        assert sefaria.parasha_parse(he) == parasha
